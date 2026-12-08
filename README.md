@@ -1,37 +1,35 @@
-# Skyportal Agent
+# skyportalai
 
 [![CI](https://github.com/SkyportalAi/skyportalai/actions/workflows/ci.yml/badge.svg)](https://github.com/SkyportalAi/skyportalai/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/skyportalai.svg)](https://pypi.org/project/skyportalai/)
 [![Python versions](https://img.shields.io/pypi/pyversions/skyportalai.svg)](https://pypi.org/project/skyportalai/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/SkyportalAi/skyportalai/blob/main/LICENSE)
 
-An open-source AI infrastructure engineer that explains what changed before
-production breaks.
+The command-line client, Python SDK and in-cluster agent for skyportalai.
 
-![Skyportal diagnosing an infrastructure regression](https://raw.githubusercontent.com/SkyportalAi/skyportalai/main/docs/assets/skyportal-diagnose.gif)
+skyportalai's agent, SARA, works on your GPU servers and Kubernetes clusters. It
+reads their state, answers your questions and runs the commands you approve.
+SARA runs on skyportalai's servers. This package is how you reach it from a
+terminal, a script or a cluster, and it is open source under the MIT license.
 
-Skyportal continuously builds a timeline of your AI infrastructure by observing
-deployments, Kubernetes events, GPU metrics, configuration changes, logs, and
-infrastructure updates. It correlates those events across your stack and
-explains likely root causes.
+You can ask things like:
 
-Instead of searching through dozens of dashboards, ask:
-
+- How is gpu-01 doing?
 - Why did GPU utilization suddenly drop?
-- What changed before latency doubled?
-- Which deployment caused this regression?
-- Why is this model suddenly slower?
-- Have we seen this incident before?
+- Which pods keep restarting?
+- Are any pods in ml-serving over-provisioned?
 
 ## How it works
 
-```text
-Observe infrastructure → Build a change timeline → Correlate regressions → Explain the likely cause
-```
+1. Connect hosts over SSH, and Kubernetes clusters with a kubeconfig or the
+   in-cluster agent in this package.
+2. skyportalai collects their metrics on a schedule.
+3. Ask SARA a question in the web app, in this terminal or from the SDK. It
+   reads those metrics and runs commands to find the answer.
+4. A command that changes something waits for your approval unless you allowed
+   it ahead of time, and some commands are refused whatever you choose.
 
-Skyportal connects a symptom to the changes that preceded it. A diagnosis can
-compare a deployment with its previous release, measure the impact, identify
-the most likely change, and report its confidence.
+SARA works when you ask it something. It doesn't send alerts or page anyone.
 
 ## Works with
 
