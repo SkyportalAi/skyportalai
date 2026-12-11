@@ -175,10 +175,10 @@ def test_console_script_bare_invocation_is_not_an_error(monkeypatch) -> None:
     assert "SHELL STARTED" in result.stdout
 
 
-def test_declared_console_scripts_are_the_skyportalai_pair() -> None:
+def test_declared_console_scripts_are_the_skyportalai_ones() -> None:
     """The standalone `skyportal` script is gone as of 0.2.0."""
     scripts = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["scripts"]
-    assert set(scripts) == {"skyportalai", "skyportalai-agent"}
+    assert set(scripts) == {"skyportalai", "skyportalai-agent", "skyportalai-mcp"}
 
 
 def test_without_the_cli_extra_the_console_script_prints_the_install_hint(monkeypatch, capsys) -> None:
