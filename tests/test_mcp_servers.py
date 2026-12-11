@@ -16,9 +16,9 @@ async def listed(protocol):
 async def test_list_servers_joins_owned_hosts_and_team_clusters(skyportal_home, protocol, requests_mock):
     save_credential("sk_saved")
     FakePortal().route("GET", MY_SERVERS, [
-        {"id": 7, "hostname": "gpu-a", "target_kind": "ssh"},
-        {"id": 9, "hostname": "prod-k8s", "target_kind": "kubernetes"},
-        {"id": 5, "hostname": "ana-laptop", "target_kind": "local"},
+        {"id": "7", "hostname": "gpu-a", "target_kind": "ssh"},
+        {"id": "9", "hostname": "prod-k8s", "target_kind": "kubernetes"},
+        {"id": "5", "hostname": "ana-laptop", "target_kind": "local"},
     ])
     requests_mock.get(CLUSTERS_URL, json={"clusters": [
         {"id": 9, "name": "prod-k8s", "environment": "Production", "status": "connected"},
@@ -65,3 +65,24 @@ async def test_list_servers_needs_a_login(skyportal_home, protocol):
     result = await call(make_server(), "list_servers", protocol=protocol)
     assert result.is_error
     assert "Not signed in" in result.content[0].text
+
+
+async def test_list_servers_accepts_integer_ids_and_rejects_bad_ones(skyportal_home, protocol, requests_mock):
+    save_credential("sk_saved")
+    FakePortal().route("GET", MY_SERVERS, [
+        {"id": 4, "hostname": "int-box", "target_kind": "ssh"},
+        {"id": True, "hostname": "bool-box"},
+        {"id": "x1", "hostname": "text-box"},
+        {"id": "-3", "hostname": "negative-box"},
+    ])
+    requests_mock.get(CLUSTERS_URL, json={"clusters": []})
+    assert [s["id"] for s in await listed(protocol)] == [4]
+
+
+async def test_list_servers_matches_a_string_kubernetes_id_to_the_cluster(skyportal_home, protocol, requests_mock):
+    save_credential("sk_saved")
+    FakePortal().route("GET", MY_SERVERS, [{"id": "9", "hostname": "prod-k8s", "target_kind": "kubernetes"}])
+    requests_mock.get(CLUSTERS_URL, json={"clusters": [{"id": 9, "name": "prod-k8s", "environment": "Production"}]})
+    servers = await listed(protocol)
+    assert len(servers) == 1
+    assert servers[0]["id"] == 9 and servers[0]["owned"] is True and servers[0]["environment"] == "Production"

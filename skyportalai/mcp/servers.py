@@ -39,10 +39,20 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _server_id(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return int(value)
+    return None
+
+
 def _owned(item: dict[str, Any], clusters: dict[int, KubernetesCluster]) -> ServerInfo | None:
-    server_id, name = item.get("id"), _text(item.get("hostname"))
+    server_id, name = _server_id(item.get("id")), _text(item.get("hostname"))
     target_kind = item.get("target_kind")
-    if isinstance(server_id, bool) or not isinstance(server_id, int) or name is None or target_kind == "local":
+    if server_id is None or name is None or target_kind == "local":
         return None
     if target_kind != "kubernetes":
         return ServerInfo(
