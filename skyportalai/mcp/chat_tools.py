@@ -1,11 +1,66 @@
-"""The chat tools: where a SARA chat stands."""
+"""The chat tools: ask SARA, and where a SARA chat stands."""
+
+from typing import TYPE_CHECKING
 
 import anyio
 from mcp.server.mcpserver import Context
 
+from .._exceptions import WaitTimeoutError
+from ..types import ChatStatus
 from .chat_reader import ChatTurn, build_turn
-from .server import app_state
+from .server import AppState, app_state
 from .session import skyportal_errors
+
+if TYPE_CHECKING:
+    from .._client import Skyportal
+
+HELD_STATUSES = ("processing", "uninitialized", "awaiting_approval", "awaiting_input")
+
+
+def _turn(state: AppState, api: "Skyportal", chat_id: int, status: ChatStatus) -> ChatTurn:
+    """What SARA said since this server last read the chat, with where the chat stands."""
+    new = state.reader.new_messages(api.chat, chat_id)
+    return build_turn(
+        chat_id,
+        status,
+        new,
+        state.reader.last_question(chat_id),
+        state.session.chat_url(),
+        state.settings.max_messages,
+    )
+
+
+def wait_for_turn(state: AppState, api: "Skyportal", chat_id: int) -> ChatTurn:
+    """Wait a bounded time for SARA's turn to settle, then read it. Blocks: run it in a thread."""
+    try:
+        status = api.chat.wait(
+            chat_id, poll_interval=state.settings.poll_interval, timeout=state.settings.ask_wait_seconds
+        )
+    except WaitTimeoutError:
+        status = api.chat.get_status(chat_id)
+    return _turn(state, api, chat_id, status)
+
+
+async def ask(ctx: Context, question: str, server_ids: list[int] | None = None, chat_id: int | None = None) -> ChatTurn:
+    """Ask SARA, the skyportalai agent, about the team's servers and clusters, or continue a chat with chat_id. server_ids (from list_servers) scope a new chat. Never put passwords, API keys, tokens or kubeconfig contents in the question. Follow next_step in the result."""  # noqa: E501
+    state = app_state(ctx)
+
+    def converse() -> ChatTurn:
+        with state.session.api() as api:
+            if chat_id is None:
+                target = api.chat.create_chat(question, server_ids=server_ids or None).chat_id
+            else:
+                target = chat_id
+                status = api.chat.get_status(target)
+                if status.status in HELD_STATUSES:
+                    return _turn(state, api, target, status)
+                if not state.reader.knows(target):
+                    state.reader.skip_to_end(api.chat, target)
+                api.chat.send_message(target, question)
+            return wait_for_turn(state, api, target)
+
+    with skyportal_errors(state.session):
+        return await anyio.to_thread.run_sync(converse)
 
 
 async def chat_status(ctx: Context, chat_id: int) -> ChatTurn:
@@ -14,16 +69,7 @@ async def chat_status(ctx: Context, chat_id: int) -> ChatTurn:
 
     def read() -> ChatTurn:
         with state.session.api() as api:
-            status = api.chat.get_status(chat_id)
-            new = state.reader.new_messages(api.chat, chat_id)
-        return build_turn(
-            chat_id,
-            status,
-            new,
-            state.reader.last_question(chat_id),
-            state.session.chat_url(),
-            state.settings.max_messages,
-        )
+            return _turn(state, api, chat_id, api.chat.get_status(chat_id))
 
     with skyportal_errors(state.session):
         return await anyio.to_thread.run_sync(read)

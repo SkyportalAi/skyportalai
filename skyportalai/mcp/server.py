@@ -40,7 +40,7 @@ def build_server(
     """The server, with one state for every connection, as a single stdio process has."""
     # The tool modules import app_state from here, so they can only be imported once this module is loaded.
     from .chat_reader import ChatReader
-    from .chat_tools import chat_status
+    from .chat_tools import ask, chat_status
     from .login import LoginFlow, login, open_in_browser, whoami
     from .servers import list_servers
 
@@ -59,6 +59,7 @@ def build_server(
     server.add_tool(login)
     server.add_tool(whoami)
     server.add_tool(list_servers)
+    server.add_tool(ask)
     server.add_tool(chat_status)
     return server
 
