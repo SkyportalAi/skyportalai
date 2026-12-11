@@ -125,3 +125,21 @@ class FakePortal:
         if isinstance(response, int):
             raise HTTPError(request.full_url, response, "error", hdrs=None, fp=BytesIO(b"{}"))
         return _Response(response)
+
+
+def message(sequence, role="assistant", text=None, **extra):
+    return {"role": role, "content": text or f"m{sequence}", "sequence": sequence} | extra
+
+
+def serve_messages(requests_mock, messages, status="idle", **status_extra):
+    """The chat's status, and its messages as the API pages them: the newest `limit` after the cursor, newest first."""
+    chat = f"{BASE}/api/v1/agent/chat/5"
+    requests_mock.get(f"{chat}/status/", json={"status": status} | status_extra)
+
+    def page(request, context):
+        after = int(request.qs["after_sequence"][0])
+        limit = int(request.qs["limit"][0])
+        newer = sorted((m for m in messages if m["sequence"] > after), key=lambda m: -m["sequence"])
+        return {"messages": newer[:limit], "has_more": len(newer) > limit}
+
+    requests_mock.get(f"{chat}/messages/", json=page)

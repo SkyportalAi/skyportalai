@@ -42,7 +42,7 @@ def build_server(
     from .chat_reader import ChatReader
     from .chat_tools import ask, chat_status
     from .login import LoginFlow, login, open_in_browser, whoami
-    from .person import review_approval
+    from .person import answer_question, review_approval
     from .servers import list_servers
 
     state = AppState(
@@ -63,6 +63,7 @@ def build_server(
     server.add_tool(ask)
     server.add_tool(chat_status)
     server.add_tool(review_approval)
+    server.add_tool(answer_question)
     return server
 
 

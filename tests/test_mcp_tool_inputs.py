@@ -12,6 +12,7 @@ EXPECTED_INPUTS = {
     "ask": {"question", "server_ids", "chat_id"},
     "chat_status": {"chat_id"},
     "review_approval": {"chat_id", "approval_id"},
+    "answer_question": {"chat_id", "question_sequence"},
 }
 
 

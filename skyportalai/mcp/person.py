@@ -18,8 +18,8 @@ from mcp.server.mcpserver import (
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, create_model
 
-from ..types import ChatStatus, PendingApproval
-from .chat_reader import ChatTurn
+from ..types import ChatStatus, Message, PendingApproval
+from .chat_reader import PAGE_SIZE, ChatTurn, reply_in_form
 from .chat_tools import read_turn, wait_for_turn
 from .server import AppState, app_state
 from .session import skyportal_errors
@@ -35,11 +35,21 @@ BROWSER_ONLY = "This kind of approval is answered at browser_url."
 FORM_CLOSED = (
     "The person closed the form. The approval is still pending; they can answer later or at browser_url."
 )
+NO_REPLY_FORMS = "This client can't show forms. The person answers at browser_url."
+QUESTION_CLOSED = "This question is no longer open."
+REPLY_FORM_CLOSED = (
+    "The person closed the form without answering. SARA's question is still open; "
+    "they can answer later or at browser_url."
+)
 
 
 @dataclass(frozen=True)
 class NotAsked:
     reason: str
+
+
+class ReplyForm(BaseModel):
+    answer: str
 
 
 class ApprovalAnswer(BaseModel):
@@ -171,6 +181,83 @@ async def review_approval(
                 return settle(state, chat_id, approval_id, None)
             case CancelledElicitation():
                 return reread(FORM_CLOSED)
+        raise ToolError("The form gave an answer this server doesn't know.")
+
+    with skyportal_errors(state.session):
+        return await anyio.to_thread.run_sync(respond)
+
+
+def current_question(api: "Skyportal", chat_id: int, question_sequence: int) -> Message | None:
+    """SARA's question, if the chat still waits on it, it is one a form may answer and nothing came after it."""
+    if api.chat.get_status(chat_id).status != "awaiting_input":
+        return None
+    page = api.chat.get_messages(chat_id, after_sequence=question_sequence - 1, limit=1)
+    if page.has_more or len(page.messages) != 1:
+        return None
+    found = page.messages[0]
+    if found.sequence != question_sequence or not reply_in_form(found):
+        return None
+    return found
+
+
+def question_still_open(api: "Skyportal", chat_id: int, question_sequence: int) -> Callable[[ChatStatus], bool]:
+    """True while the chat still waits on the question: no status change and no word from SARA since."""
+
+    def still_open(status: ChatStatus) -> bool:
+        if status.status != "awaiting_input":
+            return False
+        page = api.chat.get_messages(chat_id, after_sequence=question_sequence, limit=PAGE_SIZE)
+        return not any(message.role == "assistant" for message in page.messages)
+
+    return still_open
+
+
+async def ask_for_reply(ctx: Context, chat_id: int, question_sequence: int) -> Elicit[ReplyForm] | NotAsked:
+    if not can_ask(ctx):
+        return NotAsked(NO_REPLY_FORMS)
+    state = app_state(ctx)
+
+    def look() -> Message | None:
+        with state.session.api() as api:
+            return current_question(api, chat_id, question_sequence)
+
+    with skyportal_errors(state.session):
+        question = await anyio.to_thread.run_sync(look)
+    if question is None:
+        return NotAsked(QUESTION_CLOSED)
+    return Elicit(f"SARA asks: {question.content}\n\nYour answer goes to skyportalai, not to Claude.", ReplyForm)
+
+
+async def answer_question(
+    ctx: Context,
+    reply: Annotated[ElicitationResult[ReplyForm], Resolve(ask_for_reply)],
+    chat_id: int,
+    question_sequence: int,
+) -> ChatTurn:
+    """Show the person SARA's question in a form, so they type the answer. The answer is theirs: it never comes from you. Follow next_step in the result."""  # noqa: E501
+    state = app_state(ctx)
+
+    def reread(next_step: str) -> ChatTurn:
+        with state.session.api() as api:
+            return current_turn(state, api, chat_id, next_step)
+
+    def send(answer: ReplyForm) -> ChatTurn:
+        with state.session.api() as api:
+            if current_question(api, chat_id, question_sequence) is None:
+                return current_turn(state, api, chat_id, QUESTION_CLOSED)
+            api.chat.send_message(chat_id, answer.answer)
+            return wait_until_closed(
+                state, api, chat_id, question_still_open(api, chat_id, question_sequence)
+            )
+
+    def respond() -> ChatTurn:
+        match reply:
+            case AcceptedElicitation(data=NotAsked(reason=reason)):
+                return reread(reason)
+            case AcceptedElicitation(data=answer):
+                return send(answer)
+            case DeclinedElicitation() | CancelledElicitation():
+                return reread(REPLY_FORM_CLOSED)
         raise ToolError("The form gave an answer this server doesn't know.")
 
     with skyportal_errors(state.session):

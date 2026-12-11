@@ -1,28 +1,12 @@
 """The ask tool of the MCP server."""
 
 import pytest
-from mcp_helpers import BASE, call, make_server, save_credential, structured
+from mcp_helpers import BASE, call, make_server, message, save_credential, serve_messages, structured
 
 pytestmark = pytest.mark.anyio
 
 CHATS = f"{BASE}/api/v1/agent/chat"
 CHAT = f"{CHATS}/5"
-
-
-def message(sequence, role="assistant", text=None, **extra):
-    return {"role": role, "content": text or f"m{sequence}", "sequence": sequence} | extra
-
-
-def serve_messages(requests_mock, messages, status="idle", **status_extra):
-    """The chat's status, and its messages the way the API pages them: newest first, after the cursor."""
-    requests_mock.get(f"{CHAT}/status/", json={"status": status} | status_extra)
-
-    def page(request, context):
-        after = int(request.qs["after_sequence"][0])
-        newer = sorted((m for m in messages if m["sequence"] > after), key=lambda m: -m["sequence"])
-        return {"messages": newer, "has_more": False}
-
-    requests_mock.get(f"{CHAT}/messages/", json=page)
 
 
 def sent_messages(requests_mock):
