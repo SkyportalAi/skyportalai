@@ -188,16 +188,17 @@ async def review_approval(
 
 
 def current_question(api: "Skyportal", chat_id: int, question_sequence: int) -> Message | None:
-    """SARA's question, if the chat still waits on it, it is one a form may answer and nothing came after it."""
+    """SARA's question, if the chat still waits on it, a form may answer it and only tool results came after it."""
     if api.chat.get_status(chat_id).status != "awaiting_input":
         return None
-    page = api.chat.get_messages(chat_id, after_sequence=question_sequence - 1, limit=1)
-    if page.has_more or len(page.messages) != 1:
+    page = api.chat.get_messages(chat_id, after_sequence=question_sequence - 1, limit=PAGE_SIZE)
+    if page.has_more:
         return None
-    found = page.messages[0]
-    if found.sequence != question_sequence or not reply_in_form(found):
+    asked = [message for message in page.messages if message.sequence == question_sequence]
+    others = [message for message in page.messages if message.sequence != question_sequence]
+    if len(asked) != 1 or not reply_in_form(asked[0]) or any(message.role != "tool" for message in others):
         return None
-    return found
+    return asked[0]
 
 
 def question_still_open(api: "Skyportal", chat_id: int, question_sequence: int) -> Callable[[ChatStatus], bool]:
