@@ -13,6 +13,7 @@ EXPECTED_INPUTS = {
     "chat_status": {"chat_id"},
     "review_approval": {"chat_id", "approval_id"},
     "answer_question": {"chat_id", "question_sequence"},
+    "connect_kubernetes_cluster": {"context", "name"},
 }
 
 

@@ -41,6 +41,7 @@ def build_server(
     # The tool modules import app_state from here, so they can only be imported once this module is loaded.
     from .chat_reader import ChatReader
     from .chat_tools import ask, chat_status
+    from .clusters import connect_kubernetes_cluster
     from .login import LoginFlow, login, open_in_browser, whoami
     from .person import answer_question, review_approval
     from .servers import list_servers
@@ -64,6 +65,7 @@ def build_server(
     server.add_tool(chat_status)
     server.add_tool(review_approval)
     server.add_tool(answer_question)
+    server.add_tool(connect_kubernetes_cluster)
     return server
 
 

@@ -1,0 +1,179 @@
+"""Reading one context out of a kubeconfig. Every path is under tmp_path: the real ~/.kube/config is never read."""
+
+import base64
+import os
+from pathlib import Path
+
+import pytest
+import yaml
+
+from skyportalai.mcp.kubeconfig import KubeconfigRefused, extract_context, kubeconfig_paths
+
+SERVER = "https://k8s.example.com:6443"
+
+
+def kubeconfig(path: Path, contexts=("prod", "dev"), current="prod", server=SERVER, cluster="c", user=None):
+    user = user or {"token": "tok"}
+    document = {
+        "apiVersion": "v1",
+        "kind": "Config",
+        "current-context": current,
+        "clusters": [{"name": f"{cluster}-{name}", "cluster": {"server": server}} for name in contexts],
+        "users": [{"name": f"u-{name}", "user": dict(user)} for name in contexts],
+        "contexts": [
+            {"name": name, "context": {"cluster": f"{cluster}-{name}", "user": f"u-{name}"}} for name in contexts
+        ],
+    }
+    if current is None:
+        del document["current-context"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(document))
+    return document
+
+
+def flat(result):
+    return yaml.safe_load(result.kubeconfig)
+
+
+def test_keeps_only_the_current_context(tmp_path):
+    path = tmp_path / "config"
+    kubeconfig(path)
+    result = extract_context([path])
+    document = flat(result)
+    assert result.context == "prod" and result.server == SERVER
+    assert document["current-context"] == "prod"
+    assert [item["name"] for item in document["contexts"]] == ["prod"]
+    assert [item["name"] for item in document["clusters"]] == ["c-prod"]
+    assert [item["name"] for item in document["users"]] == ["u-prod"]
+    assert extract_context([path], "dev").context == "dev"
+
+
+def test_keeps_the_namespace_of_the_context(tmp_path):
+    path = tmp_path / "config"
+    document = kubeconfig(path)
+    document["contexts"][0]["context"]["namespace"] = "serving"
+    path.write_text(yaml.safe_dump(document))
+    assert flat(extract_context([path]))["contexts"][0]["context"]["namespace"] == "serving"
+
+
+def test_inlines_files_relative_to_the_kubeconfig(tmp_path):
+    folder = tmp_path / "kube"
+    (folder / "certs").mkdir(parents=True)
+    (folder / "certs" / "ca.crt").write_bytes(b"CA")
+    (folder / "certs" / "client.crt").write_bytes(b"CERT")
+    (folder / "certs" / "client.key").write_bytes(b"KEY")
+    document = kubeconfig(folder / "config", user={"client-certificate": "certs/client.crt",
+                                                   "client-key": "certs/client.key"})
+    document["clusters"][0]["cluster"]["certificate-authority"] = "certs/ca.crt"
+    (folder / "config").write_text(yaml.safe_dump(document))
+    result = flat(extract_context([folder / "config"]))
+    cluster, user = result["clusters"][0]["cluster"], result["users"][0]["user"]
+    assert cluster["certificate-authority-data"] == base64.b64encode(b"CA").decode()
+    assert "certificate-authority" not in cluster
+    assert user["client-certificate-data"] == base64.b64encode(b"CERT").decode()
+    assert user["client-key-data"] == base64.b64encode(b"KEY").decode()
+    assert "client-key" not in user and "client-certificate" not in user
+
+
+def test_reads_the_token_file(tmp_path):
+    (tmp_path / "token").write_text("tok-from-file\n")
+    kubeconfig(tmp_path / "config", user={"tokenFile": "token"})
+    user = flat(extract_context([tmp_path / "config"]))["users"][0]["user"]
+    assert user["token"] == "tok-from-file" and "tokenFile" not in user
+
+
+@pytest.mark.parametrize("user", [{"exec": {"command": "aws"}}, {"auth-provider": {"name": "gcp"}}])
+def test_refuses_plugins_that_only_run_here(tmp_path, user):
+    kubeconfig(tmp_path / "config", user=user | {"token": "tok"})
+    with pytest.raises(KubeconfigRefused, match="only runs on this machine"):
+        extract_context([tmp_path / "config"])
+
+
+def test_refuses_loopback_unless_skyportalai_is_local(tmp_path):
+    kubeconfig(tmp_path / "config", server="https://127.0.0.1:6443")
+    with pytest.raises(KubeconfigRefused, match="only reachable from this machine"):
+        extract_context([tmp_path / "config"])
+    assert extract_context([tmp_path / "config"], allow_loopback=True).server == "https://127.0.0.1:6443"
+
+
+@pytest.mark.parametrize("server", ["https://localhost:6443", "https://kind.localhost:6443", "https://[::1]:6443"])
+def test_refuses_other_loopback_names(tmp_path, server):
+    kubeconfig(tmp_path / "config", server=server)
+    with pytest.raises(KubeconfigRefused, match="only reachable from this machine"):
+        extract_context([tmp_path / "config"])
+
+
+def test_refuses_a_context_without_credentials(tmp_path):
+    kubeconfig(tmp_path / "config", user={"client-certificate-data": "Q0VSVA=="})
+    with pytest.raises(KubeconfigRefused, match="has no token or client certificate"):
+        extract_context([tmp_path / "config"])
+
+
+def test_accepts_a_username_with_a_password(tmp_path):
+    kubeconfig(tmp_path / "config", user={"username": "ana", "password": "pw"})
+    assert extract_context([tmp_path / "config"]).context == "prod"
+
+
+def test_first_file_wins(tmp_path):
+    kubeconfig(tmp_path / "a", contexts=("x",), current="x", server="https://a.example.com")
+    kubeconfig(tmp_path / "b", contexts=("x", "y"), current="y", server="https://b.example.com")
+    assert extract_context([tmp_path / "a", tmp_path / "b"]).server == "https://a.example.com"
+    assert extract_context([tmp_path / "a", tmp_path / "b"]).context == "x"
+    assert extract_context([tmp_path / "a", tmp_path / "b"], "y").server == "https://b.example.com"
+
+
+def test_the_first_file_that_sets_a_current_context_decides(tmp_path):
+    kubeconfig(tmp_path / "a", contexts=("x",), current=None)
+    kubeconfig(tmp_path / "b", contexts=("y",), current="y")
+    assert extract_context([tmp_path / "a", tmp_path / "b"]).context == "y"
+
+
+def test_names_a_missing_file(tmp_path):
+    document = kubeconfig(tmp_path / "config")
+    document["clusters"][0]["cluster"]["certificate-authority"] = "certs/ca.crt"
+    (tmp_path / "config").write_text(yaml.safe_dump(document))
+    with pytest.raises(KubeconfigRefused, match="ca.crt") as refused:
+        extract_context([tmp_path / "config"])
+    assert "prod" in str(refused.value)
+
+
+def test_names_a_context_that_does_not_exist(tmp_path):
+    kubeconfig(tmp_path / "config")
+    with pytest.raises(KubeconfigRefused, match="staging"):
+        extract_context([tmp_path / "config"], "staging")
+
+
+def test_needs_a_context(tmp_path):
+    kubeconfig(tmp_path / "config", current=None)
+    with pytest.raises(KubeconfigRefused, match="There is no current context. Pass the context name."):
+        extract_context([tmp_path / "config"])
+
+
+def test_no_file_found_lists_where_it_looked(tmp_path):
+    with pytest.raises(KubeconfigRefused, match="No kubeconfig found") as refused:
+        extract_context([tmp_path / "nope"])
+    assert str(tmp_path / "nope") in str(refused.value)
+
+
+def test_a_file_that_does_not_parse_never_leaks_its_content(tmp_path):
+    path = tmp_path / "config"
+    path.write_text("clusters: [\nusers: token: SECRET-TOKEN-XYZ\n  - bad: : :\n")
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([path])
+    assert str(path) in str(refused.value) and "SECRET-TOKEN-XYZ" not in str(refused.value)
+    assert refused.value.__cause__ is None and refused.value.__suppress_context__
+
+
+def test_a_file_that_is_not_a_mapping_is_refused(tmp_path):
+    (tmp_path / "config").write_text("- just\n- a list\n")
+    with pytest.raises(KubeconfigRefused, match="Can't read"):
+        extract_context([tmp_path / "config"])
+
+
+def test_paths_come_from_kubeconfig_without_the_empty_entries(tmp_path):
+    environ = {"KUBECONFIG": os.pathsep.join(["", str(tmp_path / "a"), "", str(tmp_path / "b")])}
+    assert kubeconfig_paths(environ) == [tmp_path / "a", tmp_path / "b"]
+
+
+def test_paths_default_to_the_kube_config_in_home():
+    assert kubeconfig_paths({}) == [Path.home() / ".kube" / "config"]
