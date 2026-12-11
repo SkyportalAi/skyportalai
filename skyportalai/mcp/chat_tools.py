@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 HELD_STATUSES = ("processing", "uninitialized", "awaiting_approval", "awaiting_input")
 
 
-def _turn(state: AppState, api: "Skyportal", chat_id: int, status: ChatStatus) -> ChatTurn:
+def read_turn(state: AppState, api: "Skyportal", chat_id: int, status: ChatStatus) -> ChatTurn:
     """What SARA said since this server last read the chat, with where the chat stands."""
     new = state.reader.new_messages(api.chat, chat_id)
     return build_turn(
@@ -38,7 +38,7 @@ def wait_for_turn(state: AppState, api: "Skyportal", chat_id: int) -> ChatTurn:
         )
     except WaitTimeoutError:
         status = api.chat.get_status(chat_id)
-    return _turn(state, api, chat_id, status)
+    return read_turn(state, api, chat_id, status)
 
 
 async def ask(ctx: Context, question: str, server_ids: list[int] | None = None, chat_id: int | None = None) -> ChatTurn:
@@ -53,7 +53,7 @@ async def ask(ctx: Context, question: str, server_ids: list[int] | None = None, 
                 target = chat_id
                 status = api.chat.get_status(target)
                 if status.status in HELD_STATUSES:
-                    return _turn(state, api, target, status)
+                    return read_turn(state, api, target, status)
                 if not state.reader.knows(target):
                     state.reader.skip_to_end(api.chat, target)
                 api.chat.send_message(target, question)
@@ -69,7 +69,7 @@ async def chat_status(ctx: Context, chat_id: int) -> ChatTurn:
 
     def read() -> ChatTurn:
         with state.session.api() as api:
-            return _turn(state, api, chat_id, api.chat.get_status(chat_id))
+            return read_turn(state, api, chat_id, api.chat.get_status(chat_id))
 
     with skyportal_errors(state.session):
         return await anyio.to_thread.run_sync(read)
