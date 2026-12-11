@@ -22,9 +22,18 @@ SCOPE = {
 }
 
 
-def chat_with(requests_mock, approvals=(COMMAND,), status="awaiting_approval"):
+def chat_with(requests_mock, approvals=(COMMAND,), status="awaiting_approval", stale=False):
+    """Pending until the answer is posted; then one stale read, a working one and an idle one, unless `stale`."""
     save_credential("sk_saved")
-    requests_mock.get(f"{CHAT}/status/", json={"status": status, "pending_approvals": list(approvals)})
+    pending = {"status": status, "pending_approvals": list(approvals)}
+    after = iter([pending, {"status": "processing"}, {"status": "idle"}])
+
+    def current_status(request, context):
+        if stale or not any(r.method == "POST" for r in requests_mock.request_history):
+            return pending
+        return next(after, {"status": "idle"})
+
+    requests_mock.get(f"{CHAT}/status/", json=current_status)
     requests_mock.get(f"{CHAT}/messages/", json={"messages": [], "has_more": False})
     requests_mock.get(f"{BASE}/api/v1/agent/permission/", json={"permission_mode": "ask"})
     requests_mock.post(APPROVE_URL, json={"success": True})
@@ -46,7 +55,7 @@ async def test_person_approves_in_the_form(skyportal_home, protocol, requests_mo
     await review(protocol, answer)
     [post] = posts(requests_mock)
     assert post.path == "/api/v1/agent/chat/5/approve/a1/"
-    assert post.json() == {"decision": "approved", "type": "bash_command"}
+    assert post.json() == {"decision": "approved", "type": "bash_command", "command": "systemctl restart vllm"}
     assert "systemctl restart vllm" in answer.asked[0].message
 
 
@@ -157,3 +166,36 @@ async def test_a_scope_with_a_namespace_already_chosen_asks_no_namespace(skyport
     await review(protocol, answer)
     assert "namespace" not in answer.asked[0].requested_schema["properties"]
     assert posts(requests_mock)[0].json() == {"decision": "approved", "type": "scope"}
+
+
+async def test_the_turn_after_a_decision_is_what_comes_next(skyportal_home, protocol, requests_mock):
+    chat_with(requests_mock)
+    turn = await review(protocol, answer_with(decision="approve"))
+    assert (turn["state"], turn["approvals"]) == ("answered", [])
+    assert len(posts(requests_mock)) == 1
+
+
+async def test_a_stale_status_never_answers_the_card_twice(skyportal_home, protocol, requests_mock):
+    chat_with(requests_mock, stale=True)
+    requests_mock.get(f"{BASE}/api/v1/agent/permission/", json={"permission_mode": "autoapprove"})
+    turn = await review(protocol, answer_with(decision="reject", reason="no"))
+    [post] = posts(requests_mock)
+    assert post.json() == {"decision": "rejected", "type": "bash_command", "rejection_reason": "no"}
+    assert turn["state"] == "needs_approval"
+
+
+async def test_a_card_covering_several_targets_goes_to_the_browser(skyportal_home, protocol, requests_mock):
+    several = COMMAND | {"batch_commands": [{"host": "gpu-a"}, {"host": "gpu-b"}]}
+    chat_with(requests_mock, approvals=(several,))
+    answer = answer_with(decision="approve")
+    turn = await review(protocol, answer)
+    assert answer.asked == [] and posts(requests_mock) == []
+    assert turn["next_step"] == "This approval covers several targets. The person approves or rejects at browser_url."
+
+
+async def test_a_card_with_one_target_is_asked(skyportal_home, protocol, requests_mock):
+    one = COMMAND | {"batch_commands": [{"host": "gpu-a"}]}
+    chat_with(requests_mock, approvals=(one,))
+    answer = answer_with(decision="approve")
+    await review(protocol, answer)
+    assert len(answer.asked) == 1 and len(posts(requests_mock)) == 1

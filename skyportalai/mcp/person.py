@@ -1,5 +1,7 @@
 """The tools that hand a decision to the person: a form the client shows, never an input the model fills."""
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -16,7 +18,7 @@ from mcp.server.mcpserver import (
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, create_model
 
-from ..types import PendingApproval
+from ..types import ChatStatus, PendingApproval
 from .chat_reader import ChatTurn
 from .chat_tools import read_turn, wait_for_turn
 from .server import AppState, app_state
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
 ASKABLE_APPROVALS = ("bash_command", "plan", "scope", "")
 NO_FORMS = "This client can't show forms. The person approves or rejects at browser_url."
 NOT_PENDING = "This approval is no longer pending."
+SEVERAL_TARGETS = "This approval covers several targets. The person approves or rejects at browser_url."
 BROWSER_ONLY = "This kind of approval is answered at browser_url."
 FORM_CLOSED = (
     "The person closed the form. The approval is still pending; they can answer later or at browser_url."
@@ -70,11 +73,32 @@ def approval_question(chat_id: int, approval: PendingApproval) -> str:
     return "\n".join(lines)
 
 
+def is_pending(status: ChatStatus, approval_id: str) -> bool:
+    return status.status == "awaiting_approval" and any(a.approval_id == approval_id for a in status.pending_approvals)
+
+
 def find_pending(api: "Skyportal", chat_id: int, approval_id: str) -> PendingApproval | None:
     status = api.chat.get_status(chat_id)
-    if status.status != "awaiting_approval":
+    if not is_pending(status, approval_id):
         return None
-    return next((a for a in status.pending_approvals if a.approval_id == approval_id), None)
+    return next(a for a in status.pending_approvals if a.approval_id == approval_id)
+
+
+def wait_until_closed(
+    state: AppState, api: "Skyportal", chat_id: int, still_open: Callable[[ChatStatus], bool]
+) -> ChatTurn:
+    """After the person's answer, wait for the chat to stop listing it, then for SARA's turn.
+
+    A status read just after the answer can still list it, and waiting on that would answer it a second time.
+    """
+    deadline = time.monotonic() + state.settings.ask_wait_seconds
+    while True:
+        status = api.chat.get_status(chat_id)
+        if not still_open(status):
+            return wait_for_turn(state, api, chat_id)
+        if time.monotonic() >= deadline:
+            return read_turn(state, api, chat_id, status)
+        time.sleep(state.settings.poll_interval)
 
 
 async def ask_about_approval(ctx: Context, chat_id: int, approval_id: str) -> Elicit[ApprovalAnswer] | NotAsked:
@@ -90,6 +114,9 @@ async def ask_about_approval(ctx: Context, chat_id: int, approval_id: str) -> El
         approval = await anyio.to_thread.run_sync(look)
     if approval is None:
         return NotAsked(NOT_PENDING)
+    batch = approval.raw.get("batch_commands")
+    if isinstance(batch, list) and len(batch) > 1:
+        return NotAsked(SEVERAL_TARGETS)
     if approval.type not in ASKABLE_APPROVALS:
         return NotAsked(BROWSER_ONLY)
     question = approval_question(chat_id, approval)
@@ -113,11 +140,12 @@ def settle(state: AppState, chat_id: int, approval_id: str, answer: ApprovalAnsw
         approval_type = approval.type or "bash_command"
         if answer is not None and answer.decision == "approve":
             api.chat.approve(chat_id, approval_id, approval_type=approval_type,
+                             command=(approval.command or None) if approval_type == "bash_command" else None,
                              namespace=getattr(answer, "namespace", None))
         else:
             api.chat.reject(chat_id, approval_id, approval_type=approval_type,
                             reason=(answer.reason if answer is not None else "") or None)
-        return wait_for_turn(state, api, chat_id)
+        return wait_until_closed(state, api, chat_id, lambda status: is_pending(status, approval_id))
 
 
 async def review_approval(
