@@ -13,17 +13,11 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel
 
-from .. import _env
-from .._exceptions import AuthenticationError, SkyportalError
+from .._exceptions import AuthenticationError
 from ..shell.portal import DeviceLogin, PortalError, SkyportalClient
 from ..types import EffectivePermissions
 from .server import app_state
 from .session import SkyportalSession, skyportal_errors
-
-KEY_REJECTED = (
-    "The API key in the plugin settings was rejected. "
-    "Change it in the plugin settings, or clear it to sign in with the browser."
-)
 
 
 def open_in_browser(url: str) -> bool:
@@ -113,22 +107,18 @@ def _effective_permissions(session: SkyportalSession) -> EffectivePermissions:
         return api.get_effective_permissions()
 
 
-def _signed_in_as(session: SkyportalSession) -> str | None:
-    try:
-        return _effective_permissions(session).username
-    except (SkyportalError, ToolError):
-        return None
+def _signed_in_as(session: SkyportalSession) -> str:
+    return _effective_permissions(session).username
 
 
 def _check_saved_login(session: SkyportalSession) -> LoginResult | None:
     """A result when no browser is needed. None when there is no credential that works."""
     try:
         permissions = _effective_permissions(session)
-    except ToolError:
-        return None
-    except AuthenticationError:
-        if _env.get("SKYPORTALAI_API_KEY"):
-            return LoginResult(status="unavailable", message=KEY_REJECTED)
+    except (ToolError, AuthenticationError):
+        env_message = session.rejected_env_message()
+        if env_message:
+            return LoginResult(status="unavailable", message=env_message)
         return None
     return LoginResult(
         status="already_signed_in",
@@ -180,7 +170,7 @@ async def login(ctx: Context) -> LoginResult:
                 return LoginResult(
                     status="signed_in",
                     username=username,
-                    message=f"Signed in{f' as {username}' if username else ''}.",
+                    message=f"Signed in as {username}.",
                 )
             if anyio.current_time() >= deadline:
                 return _waiting(handshake)

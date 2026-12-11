@@ -7,6 +7,7 @@ from mcp_helpers import BASE, EFFECTIVE, STARTED, FakePortal, call, make_server,
 
 from skyportalai.mcp import login as login_module
 from skyportalai.mcp.login import LoginFlow, open_in_browser
+from skyportalai.mcp.session import ACCESS_TOKEN_REJECTED, KEY_REJECTED
 from skyportalai.shell.portal import CredentialStore, SkyportalClient
 
 pytestmark = pytest.mark.anyio
@@ -78,21 +79,50 @@ async def test_login_replaces_a_revoked_key(skyportal_home, protocol, requests_m
     assert result["status"] == "signed_in"
     assert CredentialStore.load()["access_token"] == "sk_fresh"
     assert opened == [STARTED["verification_uri_complete"]]
+    assert requests_mock.request_history[-1].headers["Authorization"] == "Bearer sk_fresh"
 
 
-async def test_login_does_not_open_the_browser_for_a_rejected_plugin_key(
-    skyportal_home, protocol, requests_mock, monkeypatch
+@pytest.mark.parametrize(
+    ("variable", "value", "status", "message"),
+    [
+        ("SKYPORTALAI_API_KEY", "sk_typo", 401, KEY_REJECTED),
+        ("SKYPORTALAI_ACCESS_TOKEN", "tok_old", 401, ACCESS_TOKEN_REJECTED),
+        ("SKYPORTALAI_ACCESS_TOKEN", "tok_old", 403, ACCESS_TOKEN_REJECTED),
+        ("SKYPORTALAI_API_KEY", "agt_deploy", None, KEY_REJECTED),
+    ],
+)
+async def test_login_does_not_open_the_browser_for_a_rejected_env_credential(
+    skyportal_home, protocol, requests_mock, monkeypatch, variable, value, status, message
 ):
-    monkeypatch.setenv("SKYPORTALAI_API_KEY", "sk_typo")
-    requests_mock.get(EFFECTIVE_URL, status_code=401, json={})
+    monkeypatch.setenv(variable, value)
+    if status:
+        requests_mock.get(EFFECTIVE_URL, status_code=status, json={})
     portal = FakePortal()
     opened = []
     result = structured(await call(make_server(opened), "login", protocol=protocol))
     assert result["status"] == "unavailable"
-    assert "The API key in the plugin settings was rejected" in result["message"]
-    assert "sk_typo" not in str(result)
+    assert result["message"] == message
+    assert value not in str(result)
     assert opened == []
     assert portal.calls == []
+
+
+async def test_whoami_with_a_rejected_plugin_key_points_to_the_settings(
+    skyportal_home, protocol, requests_mock, monkeypatch
+):
+    monkeypatch.setenv("SKYPORTALAI_API_KEY", "sk_typo")
+    requests_mock.get(EFFECTIVE_URL, status_code=401, json={})
+    result = await call(make_server(), "whoami", protocol=protocol)
+    assert result.is_error
+    assert KEY_REJECTED in result.content[0].text
+
+
+async def test_login_is_not_signed_in_when_the_new_key_cannot_read_the_account(skyportal_home, protocol, requests_mock):
+    portal_with_login({"status": "approved", "key": "sk_new"})
+    requests_mock.get(EFFECTIVE_URL, status_code=401, json={})
+    result = await call(make_server(), "login", protocol=protocol)
+    assert result.is_error
+    assert "signed_in" not in result.content[0].text
 
 
 async def test_denied_login_is_an_error(skyportal_home, protocol):

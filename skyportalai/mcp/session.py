@@ -12,6 +12,15 @@ from ..shell.portal import CredentialStore, PortalError, SkyportalClient
 from .settings import MCP_USER_AGENT
 
 NOT_SIGNED_IN = "Not signed in to skyportalai. Call the login tool, or run /skyportalai:setup."
+KEY_REJECTED = (
+    "The API key in the plugin settings was rejected. "
+    "Change it in the plugin settings, or clear it to sign in with the browser."
+)
+ACCESS_TOKEN_REJECTED = (
+    "The access token in SKYPORTALAI_ACCESS_TOKEN was rejected. Replace it, or unset it to sign in with the browser."
+)
+# In the order the client reads them.
+ENV_CREDENTIALS = {"SKYPORTALAI_ACCESS_TOKEN": ACCESS_TOKEN_REJECTED, "SKYPORTALAI_API_KEY": KEY_REJECTED}
 
 
 class SkyportalSession:
@@ -34,6 +43,18 @@ class SkyportalSession:
             raise ToolError(str(error)) from error
         return Skyportal(api_key=token, base_url=self.base_url, user_agent=MCP_USER_AGENT)
 
+    def credential_source(self) -> str | None:
+        """Where the credential in use comes from: an environment variable, "saved", or None. Same order as the client."""
+        for name in ENV_CREDENTIALS:
+            if _env.get(name):
+                return name
+        saved = CredentialStore.load()
+        return "saved" if saved and saved.get("access_token") else None
+
+    def rejected_env_message(self) -> str | None:
+        """What to tell the person when the credential from the environment fails, or None for the saved login."""
+        return ENV_CREDENTIALS.get(self.credential_source())
+
     def chat_url(self) -> str:
         return f"{self.base_url}/agent/"
 
@@ -55,6 +76,9 @@ def skyportal_errors(session: SkyportalSession) -> Iterator[None]:
     try:
         yield
     except AuthenticationError as error:
+        env_message = session.rejected_env_message()
+        if env_message:
+            raise ToolError(env_message) from error
         raise ToolError("skyportalai rejected the saved credential. Call the login tool to sign in again.") from error
     except APIConnectionError as error:
         raise ToolError(f"Can't reach skyportalai at {session.base_url}.") from error
