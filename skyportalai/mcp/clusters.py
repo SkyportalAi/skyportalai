@@ -1,6 +1,6 @@
 """The `connect_kubernetes_cluster` tool: the person confirms a form, then one kubeconfig context is sent."""
 
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 import anyio
 from mcp.server.mcpserver import (
@@ -15,7 +15,7 @@ from mcp.server.mcpserver import (
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, create_model
 
-from .kubeconfig import ClusterContext, KubeconfigRefused, extract_context, kubeconfig_paths
+from .kubeconfig import ClusterContext, EntryMissing, KubeconfigRefused, extract_context, kubeconfig_paths, shown
 from .person import NotAsked, can_ask
 from .server import app_state
 from .session import skyportal_errors
@@ -24,14 +24,27 @@ Environment = Literal["Production", "Staging", "Dev", "Custom"]
 
 NO_FORMS = "This client can't show forms, so nothing was sent."
 NOTHING_SENT = "Nothing was sent."
+CHANGED = "The kubeconfig changed while the form was open, so nothing was sent."
 
 
-def confirmation_form(default_name: str) -> type[BaseModel]:
-    return create_model(
-        "ClusterConfirmation",
+class ClusterConfirmation(BaseModel):
+    """The form's base. The context and server it showed are class attributes, so they never reach the schema."""
+
+    shown_context: ClassVar[str | None] = None
+    shown_server: ClassVar[str | None] = None
+
+
+def confirmation_form(default_name: str, shown: ClusterContext | None = None) -> type[BaseModel]:
+    form = create_model(
+        "ClusterConfirmationForm",
+        __base__=ClusterConfirmation,
         name=(str, default_name),
         environment=(Environment, "Custom"),
     )
+    if shown is not None:
+        form.shown_context = shown.context
+        form.shown_server = shown.server
+    return form
 
 
 class ClusterConnection(BaseModel):
@@ -56,11 +69,11 @@ async def ask_to_send(ctx: Context, context: str | None, name: str | None) -> El
     except KubeconfigRefused as error:
         return NotAsked(str(error))
     message = (
-        f"Send the Kubernetes context '{found.context}' ({found.server}) to skyportalai? "
+        f"Send the Kubernetes context '{found.context}' ({shown(found.server)}) to skyportalai? "
         "Its credentials go to skyportalai encrypted and are never shown to Claude. "
         "Production refuses destructive commands."
     )
-    return Elicit(message, confirmation_form(name or found.context))
+    return Elicit(message, confirmation_form(name or found.context, found))
 
 
 async def connect_kubernetes_cluster(
@@ -73,11 +86,19 @@ async def connect_kubernetes_cluster(
     state = app_state(ctx)
     allow_loopback = state.session.is_loopback()
 
-    async def read() -> ClusterContext | ClusterConnection:
+    async def read(
+        which: str | None = context, pinned_server: str | None = None
+    ) -> ClusterContext | ClusterConnection:
         try:
-            return await anyio.to_thread.run_sync(_read, context, allow_loopback)
+            found = await anyio.to_thread.run_sync(_read, which, allow_loopback)
+        except EntryMissing as error:
+            status = "not_sent" if pinned_server else "refused"
+            return ClusterConnection(status=status, message=CHANGED if pinned_server else str(error))
         except KubeconfigRefused as error:
             return ClusterConnection(status="refused", message=str(error))
+        if pinned_server is not None and found.server != pinned_server:
+            return ClusterConnection(status="not_sent", message=CHANGED)
+        return found
 
     def send(found: ClusterContext, form: BaseModel) -> ClusterConnection:
         chosen = (form.name or "").strip() or name or found.context
@@ -99,7 +120,8 @@ async def connect_kubernetes_cluster(
                 status="not_sent", message=reason
             )
         case AcceptedElicitation(data=form):
-            found = await read()
+            pinned = getattr(type(form), "shown_context", None)
+            found = await read(pinned or context, getattr(type(form), "shown_server", None))
             if isinstance(found, ClusterConnection):
                 return found
             with skyportal_errors(state.session):

@@ -96,11 +96,65 @@ def test_refuses_loopback_unless_skyportalai_is_local(tmp_path):
     assert extract_context([tmp_path / "config"], allow_loopback=True).server == "https://127.0.0.1:6443"
 
 
-@pytest.mark.parametrize("server", ["https://localhost:6443", "https://kind.localhost:6443", "https://[::1]:6443"])
+LOOPBACK_SERVERS = [
+    "https://localhost:6443",
+    "https://kind.localhost:6443",
+    "https://[::1]:6443",
+    "127.0.0.1:6443",
+    "localhost:6443",
+    "[::1]:6443",
+    "https://localhost.:6443",
+    "https://0.0.0.0:6443",
+    "https://[::]:6443",
+    "0.0.0.0:6443",
+    "https://kubernetes.docker.internal:6443",
+]
+
+
+@pytest.mark.parametrize("server", LOOPBACK_SERVERS)
 def test_refuses_other_loopback_names(tmp_path, server):
     kubeconfig(tmp_path / "config", server=server)
     with pytest.raises(KubeconfigRefused, match="only reachable from this machine"):
         extract_context([tmp_path / "config"])
+    assert extract_context([tmp_path / "config"], allow_loopback=True).server == server
+
+
+def test_a_remote_server_without_a_scheme_is_kept(tmp_path):
+    kubeconfig(tmp_path / "config", server="k8s.example.com:6443")
+    assert extract_context([tmp_path / "config"]).server == "k8s.example.com:6443"
+
+
+def test_the_loopback_refusal_does_not_repeat_the_userinfo(tmp_path):
+    kubeconfig(tmp_path / "config", server="https://admin:hunter2@127.0.0.1:6443")
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([tmp_path / "config"])
+    assert "hunter2" not in str(refused.value) and "127.0.0.1:6443" in str(refused.value)
+
+
+PEM = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----\n"
+
+
+@pytest.mark.parametrize("value", [PEM, "x" * 300, "s3cr3t\ntoken"])
+def test_a_path_field_that_is_not_a_path_is_not_echoed(tmp_path, value):
+    kubeconfig(tmp_path / "config", user={"client-certificate-data": "Q0VSVA==", "client-key": value})
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([tmp_path / "config"])
+    assert str(refused.value) == "Can't read the client-key file, which the context prod points to."
+
+
+def test_a_token_in_token_file_is_not_echoed_when_it_is_not_a_path(tmp_path):
+    token = "eyJ" + "a" * 400
+    kubeconfig(tmp_path / "config", user={"tokenFile": token})
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([tmp_path / "config"])
+    assert token not in str(refused.value) and "the tokenFile file" in str(refused.value)
+
+
+def test_a_real_missing_path_is_named_resolved(tmp_path):
+    kubeconfig(tmp_path / "config", user={"tokenFile": "missing-token"})
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([tmp_path / "config"])
+    assert str(refused.value) == f"Can't read {tmp_path / 'missing-token'}, which the context prod points to."
 
 
 def test_refuses_a_context_without_credentials(tmp_path):

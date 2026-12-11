@@ -1,5 +1,6 @@
 """The connect_kubernetes_cluster tool: one kubeconfig context goes to skyportalai only after the person confirms."""
 
+import mcp.types as types
 import pytest
 import yaml
 from mcp_helpers import BASE, answer_with, call, cancel, decline, make_server, save_credential, structured
@@ -119,6 +120,115 @@ async def test_a_malformed_kubeconfig_never_leaks_into_the_result(
     assert str(path) in structured(result)["message"]
     assert TOKEN not in result.model_dump_json()
     assert not requests_mock.called
+
+
+class SwitchingAnswer:
+    """A person who answers the form while the kubeconfig's current-context changes under them."""
+
+    def __init__(self, path, **content):
+        self.path, self.content, self.asked, self.switched = path, content, [], False
+
+    async def __call__(self, context, params):
+        self.asked.append(params)
+        if not self.switched:
+            self.switched = True
+            document = yaml.safe_load(self.path.read_text())
+            document["current-context"] = "dev"
+            self.path.write_text(yaml.safe_dump(document))
+        return types.ElicitResult(action="accept", content=self.content)
+
+
+async def test_only_the_context_the_form_showed_is_sent(skyportal_home, protocol, monkeypatch, requests_mock):
+    write_kubeconfig(skyportal_home, monkeypatch)
+    requests_mock.post(URL, json=CREATED, status_code=201)
+    answer = SwitchingAnswer(skyportal_home / "config", name="x", environment="Dev")
+    requests_mock.post(URL, json=CREATED, status_code=201)
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
+    assert "'prod'" in answer.asked[0].message
+    sent = yaml.safe_load(requests_mock.last_request.json()["kubeconfig"])["current-context"]
+    assert f"'{sent}'" in answer.asked[-1].message
+    if protocol == "legacy":
+        assert sent == "prod"
+    assert "dev-token" not in requests_mock.last_request.json()["kubeconfig"] or sent == "dev"
+    assert TOKEN not in result.model_dump_json()
+
+
+async def test_a_server_that_changed_while_the_form_was_open_is_not_sent(
+    skyportal_home, protocol, monkeypatch, requests_mock
+):
+    write_kubeconfig(skyportal_home, monkeypatch)
+    requests_mock.post(URL, json=CREATED, status_code=201)
+    path = skyportal_home / "config"
+    calls = []
+
+    async def answer(context, params):
+        calls.append(params)
+        if len(calls) == 1:
+            document = yaml.safe_load(path.read_text())
+            document["clusters"][0]["cluster"]["server"] = "https://elsewhere.example.com"
+            path.write_text(yaml.safe_dump(document))
+        return types.ElicitResult(action="accept", content={"name": "x", "environment": "Dev"})
+
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
+    if protocol == "legacy":
+        assert structured(result)["status"] == "not_sent"
+        assert structured(result)["message"] == (
+            "The kubeconfig changed while the form was open, so nothing was sent."
+        )
+        assert not requests_mock.called
+    else:
+        assert requests_mock.called is (structured(result)["status"] == "connected")
+
+
+async def test_a_context_removed_while_the_form_was_open_is_not_sent(
+    skyportal_home, protocol, monkeypatch, requests_mock
+):
+    write_kubeconfig(skyportal_home, monkeypatch)
+    requests_mock.post(URL, json=CREATED, status_code=201)
+    path = skyportal_home / "config"
+
+    async def answer(context, params):
+        document = yaml.safe_load(path.read_text())
+        document["contexts"] = [c for c in document["contexts"] if c["name"] != "prod"]
+        document["current-context"] = "dev"
+        path.write_text(yaml.safe_dump(document))
+        return types.ElicitResult(action="accept", content={"name": "x", "environment": "Dev"})
+
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
+    if protocol == "legacy":
+        assert structured(result)["status"] == "not_sent"
+        assert "nothing was sent" in structured(result)["message"]
+        assert not requests_mock.called
+    else:
+        assert requests_mock.called is (structured(result)["status"] == "connected")
+
+
+async def test_the_form_and_the_result_never_repeat_the_server_userinfo(
+    skyportal_home, protocol, monkeypatch, requests_mock
+):
+    write_kubeconfig(skyportal_home, monkeypatch, server="https://admin:hunter2@k8s.example.com:6443")
+    requests_mock.post(URL, json=CREATED, status_code=201)
+    answer = answer_with(name="x", environment="Dev")
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
+    assert "hunter2" not in answer.asked[0].message and "k8s.example.com:6443" in answer.asked[0].message
+    assert "hunter2" not in result.model_dump_json()
+
+
+async def test_a_loopback_refusal_does_not_repeat_the_userinfo(skyportal_home, protocol, monkeypatch, requests_mock):
+    write_kubeconfig(skyportal_home, monkeypatch, server="https://admin:hunter2@127.0.0.1:6443")
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
+                        answer=answer_with(name="x", environment="Custom"))
+    assert structured(result)["status"] == "refused" and "hunter2" not in result.model_dump_json()
+
+
+async def test_a_credential_in_a_path_field_never_reaches_the_result(
+    skyportal_home, protocol, monkeypatch, requests_mock
+):
+    pem = "-----BEGIN PRIVATE KEY-----\nSECRET-KEY-BODY\n-----END PRIVATE KEY-----\n"
+    write_kubeconfig(skyportal_home, monkeypatch, user={"client-certificate-data": "Q0VSVA==", "client-key": pem})
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
+                        answer=answer_with(name="x", environment="Custom"))
+    assert structured(result)["status"] == "refused" and "SECRET-KEY-BODY" not in result.model_dump_json()
 
 
 async def test_no_kubeconfig_is_refused(skyportal_home, protocol, monkeypatch, requests_mock):

@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from .._client import describe_base_url
+
 NO_CURRENT_CONTEXT = "There is no current context. Pass the context name."
 PLUGIN_USER = (
     "The context {name} signs in with an exec or auth-provider plugin, which only runs on this machine, "
@@ -22,7 +24,11 @@ LOOPBACK = "The API server {server} is only reachable from this machine. skyport
 
 
 class KubeconfigRefused(Exception):
-    """Why a context can't be sent. The text is safe to show: it names files and contexts, never their content."""
+    """Why a context can't be sent. The text is safe to show: it names files, contexts and fields, never their content."""  # noqa: E501
+
+
+class EntryMissing(KubeconfigRefused):
+    """A context, cluster or user the kubeconfig doesn't have."""
 
 
 @dataclass(frozen=True)
@@ -91,26 +97,55 @@ def _merge(paths: list[Path]) -> _Merged:
     return merged
 
 
-def _is_loopback(server: str) -> bool:
+def shown(server: str) -> str:
+    """The API server URL without userinfo, for every text the person or the model reads."""
     try:
-        host = (urlsplit(server).hostname or "").lower()
+        return describe_base_url(server)[0]
     except ValueError:
-        return False
-    if host == "localhost" or host.endswith(".localhost"):
+        return "the API server"
+
+
+def _host(server: str) -> str:
+    try:
+        return (urlsplit(server if "://" in server else "//" + server).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return server.strip().lower().rstrip(".")
+
+
+def _is_loopback(server: str) -> bool:
+    host = _host(server)
+    if host == "localhost" or host.endswith((".localhost", ".docker.internal")):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    return address.is_loopback or address.is_unspecified
 
 
-def _file_bytes(entry: _Entry, value: Any, name: str) -> bytes:
-    path = Path(str(value))
+def _cannot_be_a_path(value: Any) -> bool:
+    if not isinstance(value, str) or "\n" in value or "\0" in value or "-----BEGIN" in value:
+        return True
+    return any(len(part.encode("utf-8", "replace")) > 255 for part in value.replace("\\", "/").split("/"))
+
+
+def _unreadable(entry: _Entry, field: str, value: Any, name: str) -> KubeconfigRefused:
+    if _cannot_be_a_path(value):
+        return KubeconfigRefused(f"Can't read the {field} file, which the context {name} points to.")
+    path = Path(value)
+    path = path if path.is_absolute() else entry.folder / path
+    return KubeconfigRefused(f"Can't read {path}, which the context {name} points to.")
+
+
+def _file_bytes(entry: _Entry, field: str, value: Any, name: str) -> bytes:
+    if _cannot_be_a_path(value):
+        raise _unreadable(entry, field, value, name)
+    path = Path(value)
     path = path if path.is_absolute() else entry.folder / path
     try:
         return path.read_bytes()
-    except OSError:
-        raise KubeconfigRefused(f"Can't read {path}, which the context {name} points to.") from None
+    except (OSError, ValueError):
+        raise _unreadable(entry, field, value, name) from None
 
 
 def _inline(entry: _Entry, body: dict[str, Any], field: str, name: str) -> dict[str, Any]:
@@ -118,7 +153,7 @@ def _inline(entry: _Entry, body: dict[str, Any], field: str, name: str) -> dict[
     result = dict(body)
     path = result.pop(field, None)
     if path and not result.get(f"{field}-data"):
-        result[f"{field}-data"] = base64.b64encode(_file_bytes(entry, path, name)).decode("ascii")
+        result[f"{field}-data"] = base64.b64encode(_file_bytes(entry, field, path, name)).decode("ascii")
     return result
 
 
@@ -127,9 +162,9 @@ def _token_from_file(entry: _Entry, body: dict[str, Any], name: str) -> dict[str
     path = result.pop("tokenFile", None)
     if path and not result.get("token"):
         try:
-            result["token"] = _file_bytes(entry, path, name).decode("utf-8").strip()
+            result["token"] = _file_bytes(entry, "tokenFile", path, name).decode("utf-8").strip()
         except UnicodeDecodeError:
-            raise KubeconfigRefused(f"Can't read {path}, which the context {name} points to.") from None
+            raise _unreadable(entry, "tokenFile", path, name) from None
     return result
 
 
@@ -146,7 +181,7 @@ def _has_credentials(user: dict[str, Any]) -> bool:
 
 def _lookup(table: dict[str, _Entry], kind: str, name: Any) -> _Entry:
     if name not in table:
-        raise KubeconfigRefused(f"The {kind} {name} is not in the kubeconfig.")
+        raise EntryMissing(f"The {kind} {name} is not in the kubeconfig.")
     return table[name]
 
 
@@ -170,7 +205,7 @@ def extract_context(
     if not isinstance(server, str) or not server:
         raise KubeconfigRefused(f"The cluster {context_entry.body.get('cluster')} has no server address.")
     if not allow_loopback and _is_loopback(server):
-        raise KubeconfigRefused(LOOPBACK.format(server=server))
+        raise KubeconfigRefused(LOOPBACK.format(server=shown(server)))
 
     cluster = _inline(cluster_entry, cluster_entry.body, "certificate-authority", name)
     user = _token_from_file(user_entry, user_entry.body, name)
