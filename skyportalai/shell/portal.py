@@ -123,6 +123,24 @@ def _is_transient(error: PortalError) -> bool:
     return error.status_code is None or error.status_code in _TRANSIENT_POLL_STATUSES
 
 
+def _device_login_key(payload: Dict[str, Any]) -> Optional[str]:
+    """The API key of an approved handshake, None while pending, PortalError once it cannot succeed."""
+    status = str(payload.get("status") or "")
+    if status == "approved":
+        key = str(payload.get("key") or "")
+        if not key:
+            raise PortalError("skyportalai approved the login but returned no API key")
+        return key
+    if status == "denied":
+        raise PortalError("The login was denied in the browser. Nothing was saved.")
+    if status == "expired":
+        raise PortalError(
+            "The login request expired before it was approved. "
+            "Run 'skyportalai login' again."
+        )
+    return None
+
+
 def _local_client_name() -> str:
     """The machine name shown on the approval page, so a user can recognise it."""
     try:
@@ -192,7 +210,7 @@ class CredentialStore:
 class SkyportalClient:
     """Client for Skyportal API-key authentication and headless chat APIs."""
 
-    def __init__(self, base_url: str, timeout: int = 30):
+    def __init__(self, base_url: str, timeout: int = 30, user_agent: str = CLI_USER_AGENT):
         if timeout <= 0:
             raise PortalError("Request timeout must be greater than zero")
         self.base_url = normalize_base_url(base_url)
@@ -201,6 +219,7 @@ class SkyportalClient:
         except SkyportalError as error:
             raise PortalError(str(error)) from error
         self.timeout = timeout
+        self.user_agent = user_agent
 
     def login(
         self,
@@ -292,19 +311,9 @@ class SkyportalClient:
                 continue
             backoff = interval
             payload = payload if isinstance(payload, dict) else {}
-            status = str(payload.get("status") or "")
-            if status == "approved":
-                key = str(payload.get("key") or "")
-                if not key:
-                    raise PortalError("skyportalai approved the login but returned no API key")
+            key = _device_login_key(payload)
+            if key is not None:
                 return key
-            if status == "denied":
-                raise PortalError("The login was denied in the browser. Nothing was saved.")
-            if status == "expired":
-                raise PortalError(
-                    "The login request expired before it was approved. "
-                    "Run 'skyportalai login' again."
-                )
             if time.monotonic() >= deadline:
                 raise PortalError(
                     "Timed out waiting for the browser to approve this login. "
@@ -316,6 +325,21 @@ class SkyportalClient:
             except (TypeError, ValueError) as error:
                 raise PortalError("skyportalai returned an invalid poll interval") from error
             sleep(interval)
+
+    def poll_device_login(self, handshake: DeviceLogin) -> Optional[str]:
+        """Poll the handshake once: the new API key once approved, None while it is still pending."""
+        try:
+            payload = self._request(
+                "POST",
+                CLI_LOGIN_POLL_PATH,
+                json_body={"device_code": handshake.device_code},
+                authenticated=False,
+            )
+        except PortalError as error:
+            if _is_transient(error):
+                return None
+            raise
+        return _device_login_key(payload if isinstance(payload, dict) else {})
 
     def open_verification_page(self, url: str) -> bool:
         """Open a handshake URL in the browser, reporting whether that worked."""
@@ -981,7 +1005,7 @@ class SkyportalClient:
     ) -> Any:
         headers = {
             "Accept": "application/json",
-            "User-Agent": CLI_USER_AGENT,
+            "User-Agent": self.user_agent,
             **(extra_headers or {}),
         }
         data = None

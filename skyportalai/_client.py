@@ -156,6 +156,7 @@ class Skyportal:
         max_retries: retry budget for idempotent (GET) requests on network
             failure / 5xx.
         session: an optional ``requests.Session`` to reuse (else one is created).
+        user_agent: overrides the default ``skyportalai-python/<version>`` User-Agent.
     """
 
     def __init__(
@@ -165,6 +166,7 @@ class Skyportal:
         timeout: float = 30.0,
         max_retries: int = 2,
         session: requests.Session | None = None,
+        user_agent: str | None = None,
     ):
         api_key = api_key or _env.get("SKYPORTALAI_API_KEY")
         if not api_key:
@@ -185,6 +187,7 @@ class Skyportal:
 
         self.timeout = timeout
         self.max_retries = max_retries
+        self._user_agent = user_agent or f"skyportalai-python/{__version__}"
         self._owns_session = session is None
         self._session = session or requests.Session()
         self._backoff_base = 0.5
@@ -206,7 +209,7 @@ class Skyportal:
         url = f"{self.base_url}{path}"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
-            "User-Agent": f"skyportalai-python/{__version__}",
+            "User-Agent": self._user_agent,
             "Accept": "application/json",
         }
         retryable = method.upper() == "GET"
