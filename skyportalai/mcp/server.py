@@ -3,11 +3,15 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from mcp.server.mcpserver import Context, MCPServer
 
 from .session import SkyportalSession
 from .settings import ServerSettings
+
+if TYPE_CHECKING:
+    from .login import LoginFlow
 
 INSTRUCTIONS = (
     "Tools to ask SARA, the skyportalai agent, about the servers and Kubernetes clusters a team connected to "
@@ -22,6 +26,7 @@ class AppState:
 
     settings: ServerSettings
     session: SkyportalSession
+    login: "LoginFlow"
 
 
 def build_server(
@@ -31,13 +36,23 @@ def build_server(
     open_url: Callable[[str], bool] | None = None,
 ) -> MCPServer:
     """The server, with one state for every connection, as a single stdio process has."""
-    state = AppState(settings=settings or ServerSettings(), session=session or SkyportalSession())
+    # The tool modules import app_state from here, so they can only be imported once this module is loaded.
+    from .login import LoginFlow, login, open_in_browser, whoami
+
+    state = AppState(
+        settings=settings or ServerSettings(),
+        session=session or SkyportalSession(),
+        login=LoginFlow(open_url or open_in_browser),
+    )
 
     @asynccontextmanager
     async def lifespan(_server: MCPServer) -> AsyncIterator[AppState]:
         yield state
 
-    return MCPServer("skyportalai", instructions=INSTRUCTIONS, lifespan=lifespan)
+    server = MCPServer("skyportalai", instructions=INSTRUCTIONS, lifespan=lifespan)
+    server.add_tool(login)
+    server.add_tool(whoami)
+    return server
 
 
 def app_state(ctx: Context) -> AppState:
