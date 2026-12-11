@@ -71,7 +71,7 @@ class ChatReader:
             return self._last_assistant.get(chat_id)
 
     def new_messages(self, chat: "ChatResource", chat_id: int) -> list[Message]:
-        """The messages after the cursor, in order. A chat not read before is read from its start."""
+        """The messages after the cursor, oldest first whatever order the pages come in."""
         with self._lock:
             cursor = self._cursors.get(chat_id, 0)
         found: list[Message] = []
@@ -83,6 +83,7 @@ class ChatReader:
                 cursor = max(cursor, newest)
                 break
             cursor = newest
+        found.sort(key=lambda message: message.sequence)
         self._remember(chat_id, cursor, found)
         return found
 
@@ -92,7 +93,7 @@ class ChatReader:
 
     def _remember(self, chat_id: int, cursor: int, found: list[Message]) -> None:
         with self._lock:
-            self._cursors[chat_id] = cursor
+            self._cursors[chat_id] = max(cursor, self._cursors.get(chat_id, 0))
             assistant = [message for message in found if message.role == "assistant"]
             if assistant:
                 self._last_assistant[chat_id] = assistant[-1]

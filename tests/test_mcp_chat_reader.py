@@ -79,6 +79,34 @@ def test_skip_to_end_moves_the_cursor_past_the_history(requests_mock):
     assert later.call_count == 1
 
 
+def test_page_order_does_not_change_what_is_read(requests_mock):
+    chat = Skyportal(api_key="k", base_url=BASE).chat
+    rows = [message(1), message(2, role="user"), message(3), message(4), message(5, role="tool")]
+    results = []
+    for order in (rows, rows[::-1]):
+        requests_mock.get(f"{MESSAGES_URL}?after_sequence=0", json={"messages": order})
+        reader = ChatReader()
+        found = reader.new_messages(chat, 5)
+        turn = build_turn(5, ChatStatus.from_dict({"status": "idle"}), found, reader.last_question(5),
+                          f"{BASE}/agent/", 2)
+        results.append(([m.sequence for m in found], turn.messages, reader.last_question(5).sequence,
+                        reader._cursors[5]))
+    assert results[0] == results[1] == ([1, 2, 3, 4, 5], ["m3", "m4"], 4, 5)
+
+
+def test_a_newest_first_page_with_more_ends_on_the_empty_page(requests_mock):
+    first = requests_mock.get(f"{MESSAGES_URL}?after_sequence=0", json={
+        "messages": [message(n) for n in range(100, 0, -1)], "has_more": True})
+    second = requests_mock.get(f"{MESSAGES_URL}?after_sequence=100", json={"messages": [], "has_more": False})
+    reader = ChatReader()
+    found = reader.new_messages(Skyportal(api_key="k", base_url=BASE).chat, 5)
+    assert [m.sequence for m in found] == list(range(1, 101))
+    assert (first.call_count, second.call_count) == (1, 1)
+    assert reader.last_question(5).sequence == 100
+    turn = build_turn(5, ChatStatus.from_dict({"status": "idle"}), found, None, f"{BASE}/agent/", 20)
+    assert turn.messages == [f"m{n}" for n in range(81, 101)]
+
+
 def test_a_page_that_does_not_advance_ends_the_read(requests_mock):
     stuck = requests_mock.get(f"{MESSAGES_URL}?after_sequence=0", json={"messages": [], "has_more": True})
     assert ChatReader().new_messages(Skyportal(api_key="k", base_url=BASE).chat, 5) == []
