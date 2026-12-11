@@ -38,6 +38,7 @@ def build_server(
     """The server, with one state for every connection, as a single stdio process has."""
     # The tool modules import app_state from here, so they can only be imported once this module is loaded.
     from .login import LoginFlow, login, open_in_browser, whoami
+    from .servers import list_servers
 
     state = AppState(
         settings=settings or ServerSettings(),
@@ -52,6 +53,7 @@ def build_server(
     server = MCPServer("skyportalai", instructions=INSTRUCTIONS, lifespan=lifespan)
     server.add_tool(login)
     server.add_tool(whoami)
+    server.add_tool(list_servers)
     return server
 
 
