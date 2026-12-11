@@ -150,11 +150,31 @@ def test_a_token_in_token_file_is_not_echoed_when_it_is_not_a_path(tmp_path):
     assert token not in str(refused.value) and "the tokenFile file" in str(refused.value)
 
 
-def test_a_real_missing_path_is_named_resolved(tmp_path):
+def test_a_missing_path_names_the_field_and_never_the_value(tmp_path):
     kubeconfig(tmp_path / "config", user={"tokenFile": "missing-token"})
     with pytest.raises(KubeconfigRefused) as refused:
         extract_context([tmp_path / "config"])
-    assert str(refused.value) == f"Can't read {tmp_path / 'missing-token'}, which the context prod points to."
+    assert str(refused.value) == "Can't read the tokenFile file, which the context prod points to."
+    assert "missing-token" not in str(refused.value) and str(tmp_path) not in str(refused.value)
+
+
+SHORT_SECRETS = ["abcdef.0123456789abcdef", "sha256~A1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvWxYz", "dop_v1_" + "a1" * 32]
+
+
+@pytest.mark.parametrize("secret", SHORT_SECRETS)
+def test_a_short_token_in_token_file_is_not_echoed(tmp_path, secret):
+    kubeconfig(tmp_path / "config", user={"tokenFile": secret})
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([tmp_path / "config"])
+    assert str(refused.value) == "Can't read the tokenFile file, which the context prod points to."
+
+
+def test_a_short_base64_key_in_client_key_is_not_echoed(tmp_path):
+    secret = base64.b64encode(b"-----BEGIN PRIVATE KEY-----" + bytes(range(60, 100))).decode()[:160] + "/Ab"
+    kubeconfig(tmp_path / "config", user={"client-certificate-data": "Q0VSVA==", "client-key": secret})
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([tmp_path / "config"])
+    assert str(refused.value) == "Can't read the client-key file, which the context prod points to."
 
 
 def test_refuses_a_context_without_credentials(tmp_path):
@@ -186,9 +206,9 @@ def test_names_a_missing_file(tmp_path):
     document = kubeconfig(tmp_path / "config")
     document["clusters"][0]["cluster"]["certificate-authority"] = "certs/ca.crt"
     (tmp_path / "config").write_text(yaml.safe_dump(document))
-    with pytest.raises(KubeconfigRefused, match="ca.crt") as refused:
+    with pytest.raises(KubeconfigRefused, match="the certificate-authority file") as refused:
         extract_context([tmp_path / "config"])
-    assert "prod" in str(refused.value)
+    assert "prod" in str(refused.value) and "ca.crt" not in str(refused.value)
 
 
 def test_names_a_context_that_does_not_exist(tmp_path):

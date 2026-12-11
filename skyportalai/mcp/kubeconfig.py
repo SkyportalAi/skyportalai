@@ -1,4 +1,4 @@
-"""Read a kubeconfig, keep one context with its credentials inlined, and never repeat what the file holds in an error."""
+"""Read a kubeconfig, keep one context with its credentials inlined, and never repeat a value from it in an error."""
 
 import base64
 import ipaddress
@@ -24,7 +24,7 @@ LOOPBACK = "The API server {server} is only reachable from this machine. skyport
 
 
 class KubeconfigRefused(Exception):
-    """Why a context can't be sent. The text is safe to show: it names files, contexts and fields, never their content."""  # noqa: E501
+    """Why a context can't be sent. The text is safe to show: it names the kubeconfig files, contexts and fields, never a value read from them."""  # noqa: E501
 
 
 class EntryMissing(KubeconfigRefused):
@@ -123,29 +123,20 @@ def _is_loopback(server: str) -> bool:
     return address.is_loopback or address.is_unspecified
 
 
-def _cannot_be_a_path(value: Any) -> bool:
-    if not isinstance(value, str) or "\n" in value or "\0" in value or "-----BEGIN" in value:
-        return True
-    return any(len(part.encode("utf-8", "replace")) > 255 for part in value.replace("\\", "/").split("/"))
-
-
-def _unreadable(entry: _Entry, field: str, value: Any, name: str) -> KubeconfigRefused:
-    if _cannot_be_a_path(value):
-        return KubeconfigRefused(f"Can't read the {field} file, which the context {name} points to.")
-    path = Path(value)
-    path = path if path.is_absolute() else entry.folder / path
-    return KubeconfigRefused(f"Can't read {path}, which the context {name} points to.")
+def _unreadable(field: str, name: str) -> KubeconfigRefused:
+    """Names the field and the context, never the value: a credential put in a path field would be echoed."""
+    return KubeconfigRefused(f"Can't read the {field} file, which the context {name} points to.")
 
 
 def _file_bytes(entry: _Entry, field: str, value: Any, name: str) -> bytes:
-    if _cannot_be_a_path(value):
-        raise _unreadable(entry, field, value, name)
+    if not isinstance(value, str):
+        raise _unreadable(field, name)
     path = Path(value)
     path = path if path.is_absolute() else entry.folder / path
     try:
         return path.read_bytes()
     except (OSError, ValueError):
-        raise _unreadable(entry, field, value, name) from None
+        raise _unreadable(field, name) from None
 
 
 def _inline(entry: _Entry, body: dict[str, Any], field: str, name: str) -> dict[str, Any]:
@@ -164,7 +155,7 @@ def _token_from_file(entry: _Entry, body: dict[str, Any], name: str) -> dict[str
         try:
             result["token"] = _file_bytes(entry, "tokenFile", path, name).decode("utf-8").strip()
         except UnicodeDecodeError:
-            raise _unreadable(entry, "tokenFile", path, name) from None
+            raise _unreadable("tokenFile", name) from None
     return result
 
 

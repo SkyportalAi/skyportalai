@@ -231,6 +231,26 @@ async def test_a_credential_in_a_path_field_never_reaches_the_result(
     assert structured(result)["status"] == "refused" and "SECRET-KEY-BODY" not in result.model_dump_json()
 
 
+SHORT_SECRETS = [
+    ("tokenFile", "abcdef.0123456789abcdef"),
+    ("tokenFile", "sha256~A1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvWxYz"),
+    ("client-key", "MC4CAQAwBQYDK2VwBCIEI/" + "Zk9" * 45),
+]
+
+
+@pytest.mark.parametrize(("field", "secret"), SHORT_SECRETS)
+async def test_a_short_secret_in_a_path_field_never_reaches_the_result(
+    skyportal_home, protocol, monkeypatch, requests_mock, field, secret
+):
+    user = {field: secret} | ({"client-certificate-data": "Q0VSVA=="} if field == "client-key" else {})
+    write_kubeconfig(skyportal_home, monkeypatch, user=user)
+    answer = answer_with(name="x", environment="Custom")
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
+    assert structured(result)["status"] == "refused"
+    assert structured(result)["message"] == f"Can't read the {field} file, which the context prod points to."
+    assert secret not in result.model_dump_json() and answer.asked == []
+
+
 async def test_no_kubeconfig_is_refused(skyportal_home, protocol, monkeypatch, requests_mock):
     monkeypatch.setenv("KUBECONFIG", str(skyportal_home / "missing"))
     result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
