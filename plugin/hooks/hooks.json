@@ -1,0 +1,8 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "shell": "bash", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\""}]},
+      {"matcher": "Read|Grep|Glob", "hooks": [{"type": "command", "if": "Read(~/.skyportalai/**)", "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"The skyportalai login stays out of the conversation.\"}}'"}]}
+    ]
+  }
+}
