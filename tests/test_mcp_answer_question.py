@@ -22,6 +22,7 @@ SECRET_STEP = {"host_collection_step": {"sensitive": True, "field": "ssh_key"}}
 PLAIN_STEP = {"host_collection_step": {"sensitive": False, "field": "hostname"}}
 QUESTION = "Type the VM name to delete it."
 CLOSED = "closed the form"
+CLOSED_QUESTION = "This question is no longer open, so no answer was sent."
 
 
 def question(sequence=41, metadata=DELETE_STEP, text=QUESTION):
@@ -61,8 +62,8 @@ def posts(requests_mock):
     return [r for r in requests_mock.request_history if r.method == "POST"]
 
 
-async def answer_the_question(protocol, answer=None, sequence=41):
-    result = await call(make_server(), "answer_question", {"chat_id": 5, "question_sequence": sequence},
+async def answer_the_question(protocol, answer=None, sequence=41, **settings):
+    result = await call(make_server(**settings), "answer_question", {"chat_id": 5, "question_sequence": sequence},
                         protocol=protocol, answer=answer)
     return structured(result)
 
@@ -70,7 +71,7 @@ async def answer_the_question(protocol, answer=None, sequence=41):
 async def test_person_answers_a_delete_confirmation(skyportal_home, protocol, requests_mock):
     chat_with(requests_mock, stream(), [{"status": "idle"}])
     answer = answer_with(answer="gpu-box-3-confirm")
-    result = await call(make_server(), "answer_question", {"chat_id": 5, "question_sequence": 41},
+    result = await call(make_server(ask_wait_seconds=5), "answer_question", {"chat_id": 5, "question_sequence": 41},
                         protocol=protocol, answer=answer)
     [post] = posts(requests_mock)
     assert post.path == "/api/v1/agent/chat/5/message/" and post.json() == {"message": "gpu-box-3-confirm"}
@@ -84,7 +85,7 @@ async def test_the_question_shown_is_sara_s_own_words(skyportal_home, protocol, 
     answer = answer_with(answer="gpu-box-3-confirm")
     await answer_the_question(protocol, answer)
     assert answer.asked[0].message == (
-        "SARA asks: Type the VM name to delete it.\n\nYour answer goes to skyportalai, not to Claude."
+        "SARA asks: Type the VM name to delete it.\n\nYour answer goes to skyportalai, not to the AI assistant."
     )
     assert list(answer.asked[0].requested_schema["properties"]) == ["answer"]
 
@@ -115,7 +116,7 @@ async def test_a_newer_question_is_not_answered(skyportal_home, protocol, reques
     answer = answer_with(answer="gpu-box-3-confirm")
     turn = await answer_the_question(protocol, answer)
     assert answer.asked == [] and posts(requests_mock) == []
-    assert turn["next_step"] == "This question is no longer open."
+    assert turn["next_step"] == CLOSED_QUESTION
 
 
 async def test_many_messages_after_the_question_is_not_answered(skyportal_home, protocol, requests_mock):
@@ -182,14 +183,15 @@ async def test_a_question_answered_while_the_form_is_open_is_not_sent(skyportal_
         history.append(message(44))
         return await original(context, params)
 
-    await answer_the_question(protocol, answered_late)
+    turn = await answer_the_question(protocol, answered_late)
     assert posts(requests_mock) == []
+    assert turn["next_step"] == CLOSED_QUESTION
 
 
 async def test_a_stale_awaiting_input_after_the_answer_waits_for_sara(skyportal_home, protocol, requests_mock):
     stale = {"status": "awaiting_input"}
     chat_with(requests_mock, stream(), [stale, stale, {"status": "processing"}, {"status": "idle"}])
-    turn = await answer_the_question(protocol, answer_with(answer="gpu-box-3-confirm"))
+    turn = await answer_the_question(protocol, answer_with(answer="gpu-box-3-confirm"), ask_wait_seconds=5)
     assert len(posts(requests_mock)) == 1
     assert (turn["state"], turn["messages"][-1]) == ("answered", "Deleted gpu-box-3.")
 
@@ -210,7 +212,7 @@ async def test_a_new_question_from_sara_closes_the_wait(skyportal_home, protocol
         return {"status": "processing"}
 
     requests_mock.post(f"{CHAT}/message/", json=next_question, status_code=202)
-    turn = await answer_the_question(protocol, answer_with(answer="gpu-box-3-confirm"))
+    turn = await answer_the_question(protocol, answer_with(answer="gpu-box-3-confirm"), ask_wait_seconds=5)
     assert len(posts(requests_mock)) == 1
     assert turn["state"] == "needs_reply" and turn["question_sequence"] == 44
     assert turn["messages"][-1] == "Really delete it?"

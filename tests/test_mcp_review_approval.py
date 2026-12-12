@@ -43,8 +43,8 @@ def posts(requests_mock):
     return [request for request in requests_mock.request_history if request.method == "POST"]
 
 
-async def review(protocol, answer=None, approval_id="a1"):
-    result = await call(make_server(), "review_approval", {"chat_id": 5, "approval_id": approval_id},
+async def review(protocol, answer=None, approval_id="a1", **settings):
+    result = await call(make_server(**settings), "review_approval", {"chat_id": 5, "approval_id": approval_id},
                         protocol=protocol, answer=answer)
     return structured(result)
 
@@ -203,7 +203,7 @@ async def test_a_scope_with_a_namespace_already_chosen_asks_no_namespace(skyport
 
 async def test_the_turn_after_a_decision_is_what_comes_next(skyportal_home, protocol, requests_mock):
     chat_with(requests_mock)
-    turn = await review(protocol, answer_with(decision="approve"))
+    turn = await review(protocol, answer_with(decision="approve"), ask_wait_seconds=5)
     assert (turn["state"], turn["approvals"]) == ("answered", [])
     assert len(posts(requests_mock)) == 1
 

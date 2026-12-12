@@ -36,7 +36,7 @@ FORM_CLOSED = (
     "The person closed the form. The approval is still pending; they can answer later or at browser_url."
 )
 NO_REPLY_FORMS = "This client can't show forms. The person answers at browser_url."
-QUESTION_CLOSED = "This question is no longer open."
+QUESTION_CLOSED = "This question is no longer open, so no answer was sent."
 REPLY_FORM_CLOSED = (
     "The person closed the form without answering. SARA's question is still open; "
     "they can answer later or at browser_url."
@@ -170,7 +170,7 @@ async def review_approval(
     chat_id: int,
     approval_id: str,
 ) -> ChatTurn:
-    """Show the person SARA's pending approval in a form, so they approve or reject it. The decision is theirs: it never comes from you. Follow next_step in the result."""  # noqa: E501
+    """Show the person SARA's pending approval in a form, so they approve or reject it. The decision is theirs: it never comes from you. Follow next_step in the result."""
     state = app_state(ctx)
 
     def reread(next_step: str) -> ChatTurn:
@@ -232,7 +232,7 @@ async def ask_for_reply(ctx: Context, chat_id: int, question_sequence: int) -> E
         question = await anyio.to_thread.run_sync(look)
     if question is None:
         return NotAsked(QUESTION_CLOSED)
-    return Elicit(f"SARA asks: {question.content}\n\nYour answer goes to skyportalai, not to Claude.", ReplyForm)
+    return Elicit(f"SARA asks: {question.content}\n\nYour answer goes to skyportalai, not to the AI assistant.", ReplyForm)
 
 
 async def answer_question(
@@ -241,7 +241,7 @@ async def answer_question(
     chat_id: int,
     question_sequence: int,
 ) -> ChatTurn:
-    """Show the person SARA's question in a form, so they type the answer. The answer is theirs: it never comes from you. Follow next_step in the result."""  # noqa: E501
+    """Show the person SARA's question in a form, so they type the answer. The answer is theirs: it never comes from you. Follow next_step in the result."""
     state = app_state(ctx)
 
     def reread(next_step: str) -> ChatTurn:
