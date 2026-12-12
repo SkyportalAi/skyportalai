@@ -211,6 +211,14 @@ def test_names_a_missing_file(tmp_path):
     assert "prod" in str(refused.value) and "ca.crt" not in str(refused.value)
 
 
+def test_skips_an_entry_whose_name_is_not_a_string(tmp_path):
+    document = kubeconfig(tmp_path / "config")
+    for section in ("clusters", "users", "contexts"):
+        document[section].append({"name": ["not", "a", "name"]})
+    (tmp_path / "config").write_text(yaml.safe_dump(document))
+    assert extract_context([tmp_path / "config"]).context == "prod"
+
+
 def test_names_a_context_that_does_not_exist(tmp_path):
     kubeconfig(tmp_path / "config")
     with pytest.raises(KubeconfigRefused, match="staging"):

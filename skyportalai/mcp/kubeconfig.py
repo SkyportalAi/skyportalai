@@ -20,11 +20,11 @@ PLUGIN_USER = (
     "or connect the cluster from the skyportalai site."
 )
 NO_CREDENTIALS = "The context {name} has no token or client certificate skyportalai can use."
-LOOPBACK = "The API server {server} is only reachable from this machine. skyportalai connects from the cloud, so it can't reach it."  # noqa: E501
+LOOPBACK = "The API server {server} is only reachable from this machine. skyportalai connects from the cloud, so it can't reach it."
 
 
 class KubeconfigRefused(Exception):
-    """Why a context can't be sent. The text is safe to show: it names the kubeconfig files, contexts and fields, never a value read from them."""  # noqa: E501
+    """Why a context can't be sent. The text is safe to show: it names the kubeconfig files, contexts and fields, never a value read from them."""
 
 
 class EntryMissing(KubeconfigRefused):
@@ -72,7 +72,7 @@ def _load(path: Path) -> dict[str, Any]:
 def _named(document: dict[str, Any], section: str, key: str, folder: Path, into: dict[str, _Entry]) -> None:
     items = document.get(section)
     for item in items if isinstance(items, list) else []:
-        if not isinstance(item, dict) or "name" not in item or item["name"] in into:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or item["name"] in into:
             continue
         body = item.get(key)
         into[item["name"]] = _Entry(body if isinstance(body, dict) else {}, folder)
