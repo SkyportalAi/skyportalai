@@ -12,5 +12,5 @@ Set up skyportalai for the person, in this order.
 
 1. If the skyportalai tools are missing, run `uvx --version` with Bash. If it fails, show how to install uv (https://docs.astral.sh/uv/getting-started/installation/) and tell them to restart Claude Code. If uv is installed, tell them to look for the server's error in `/mcp`.
 2. Call `login` and show the link and the code. While it returns `waiting`, ask them to open the link, remind them that anyone who creates an account has to open the link again afterwards, and call `login` again when they say they are done.
-3. Call `list_servers`. If there are none, offer to connect the current Kubernetes context with `connect_kubernetes_cluster` (the person confirms in a form), or point them to https://skyportal.ai/agent/ (the `/agent/` page of the base URL, if they set one in the plugin settings) to connect a server over SSH.
+3. Call `list_servers`. If there are none, offer to connect the current Kubernetes context with `connect_kubernetes_cluster` (the person confirms in a form), or point them to https://app.skyportal.ai/agent/ (the `/agent/` page of the base URL, if they set one in the plugin settings) to connect a server over SSH.
 4. Suggest a first question: "Which GPU is idle, and which process holds its memory?"

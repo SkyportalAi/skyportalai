@@ -65,6 +65,12 @@ def test_question_skills_drop_bash():
         assert frontmatter(PLUGIN / "skills" / name / "SKILL.md")["disallowed-tools"] == "Bash, PowerShell"
 
 
+def test_setup_links_the_apps_agent_page():
+    text = (PLUGIN / "skills" / "setup" / "SKILL.md").read_text(encoding="utf-8")
+    assert text.count("https://app.skyportal.ai/agent/") == 1
+    assert text.count("https://skyportal.ai/agent/") == 0
+
+
 APPROVALS = "Approvals belong to the person. Call review_approval: it shows them a form."
 LOGIN = "The skyportalai login stays out of the conversation."
 
