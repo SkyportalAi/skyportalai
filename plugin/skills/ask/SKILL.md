@@ -2,7 +2,7 @@
 description: Ask SARA about your servers and clusters.
 argument-hint: <question>
 disable-model-invocation: true
-disallowed-tools: Bash
+disallowed-tools: Bash, PowerShell
 allowed-tools:
   - mcp__plugin_skyportalai_skyportalai__chat_status
   - mcp__plugin_skyportalai_skyportalai__list_servers

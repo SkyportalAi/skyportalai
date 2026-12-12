@@ -2,7 +2,7 @@
 description: Show where a SARA chat stands.
 argument-hint: [chat id]
 disable-model-invocation: true
-disallowed-tools: Bash
+disallowed-tools: Bash, PowerShell
 allowed-tools:
   - mcp__plugin_skyportalai_skyportalai__chat_status
   - mcp__plugin_skyportalai_skyportalai__review_approval

@@ -62,26 +62,92 @@ def test_ask_is_never_preapproved():
 
 def test_question_skills_drop_bash():
     for name in ("ask", "servers", "whoami", "status"):
-        assert frontmatter(PLUGIN / "skills" / name / "SKILL.md")["disallowed-tools"] == "Bash"
+        assert frontmatter(PLUGIN / "skills" / name / "SKILL.md")["disallowed-tools"] == "Bash, PowerShell"
 
 
-def run_guard(event: dict) -> subprocess.CompletedProcess:
-    return subprocess.run(["sh", str(GUARD)], input=json.dumps(event), capture_output=True, text=True, check=False)
+APPROVALS = "Approvals belong to the person. Call review_approval: it shows them a form."
+LOGIN = "The skyportalai login stays out of the conversation."
 
 
-@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX sh")
-@pytest.mark.parametrize(
-    "command, denied",
-    [
-        ("skyportalai chat approve 5 a1", True),
-        ("cd /tmp && skyportalai  chat   reject 5 a1", True),
-        ("cat ~/.skyportalai/credentials.json", True),
-        ("type C:\\Users\\a\\.skyportalai\\credentials.json", True),
-        ("skyportalai chat status 5", False),
-        ("kubectl get pods -A", False),
-    ],
-)
-def test_guard(command, denied):
-    out = run_guard({"tool_name": "Bash", "tool_input": {"command": command}})
+def run_sh(payload: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["sh", str(GUARD)], input=payload, capture_output=True, text=True, check=False)
+
+
+def run_powershell(payload: str) -> subprocess.CompletedProcess:
+    exe = shutil.which("pwsh") or shutil.which("powershell")
+    entries = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+    command = next(e for e in entries if e["matcher"] == "PowerShell")["hooks"][0]["command"]
+    args = [exe, "-NoProfile", "-NonInteractive", "-Command", command]
+    return subprocess.run(args, input=payload, capture_output=True, text=True, check=False)
+
+
+@pytest.fixture(params=["sh", "powershell"])
+def guard(request):
+    if request.param == "sh":
+        if shutil.which("sh") is None:
+            pytest.skip("needs a POSIX sh")
+        return run_sh
+    if shutil.which("pwsh") is None and shutil.which("powershell") is None:
+        pytest.skip("needs pwsh or powershell")
+    return run_powershell
+
+
+def event(tool: str, **tool_input) -> str:
+    if tool in ("Bash", "PowerShell"):
+        tool_input["description"] = "Run it"
+    return json.dumps({"session_id": "s1", "cwd": "/home/a/gitdocs/skyportalai", "hook_event_name": "PreToolUse",
+                       "tool_name": tool, "tool_input": tool_input})
+
+
+def bash(command: str) -> str:
+    return event("Bash", command=command)
+
+
+DENIED = [
+    (bash("skyportalai chat approve 5 a1"), APPROVALS),
+    (bash("cd /tmp && skyportalai  chat   reject 5 a1"), APPROVALS),
+    (bash("skyportalai --json chat approve 5 a1"), APPROVALS),
+    (bash("skyportalai --base-url https://x.test chat reject 5 a1"), APPROVALS),
+    (bash("skyportalai.exe chat approve 5 a1"), APPROVALS),
+    (bash("skyportalai chat 'approve' 5 a1"), APPROVALS),
+    (bash("skyportalai chat\tapprove 5 a1"), APPROVALS),
+    (bash("skyportalai chat \\\napprove 5 a1"), APPROVALS),
+    (bash("SKYPORTALAI CHAT APPROVE 5 a1"), APPROVALS),
+    (bash("skyportalai chat approve 5 a1 && cat ~/.skyportalai/credentials.json"), APPROVALS),
+    (event("PowerShell", command="skyportalai chat approve 5 a1"), APPROVALS),
+    (bash("cat ~/.skyportalai/credentials.json"), LOGIN),
+    (bash("type C:\\Users\\a\\.skyportalai\\credentials.json"), LOGIN),
+    (bash("cat ~/.skyportalai/*.json"), LOGIN),
+    (bash("cd ~/.skyportalai && cat credentials.json"), LOGIN),
+    (bash("cat ~/.skyportal/credentials.json"), LOGIN),
+    (event("PowerShell", command="Get-Content ~\\.skyportalai\\credentials.json"), LOGIN),
+    (event("Grep", pattern="token", path="~/.skyportalai", output_mode="content"), LOGIN),
+    (event("Glob", pattern="*", path="/home/a/.skyportalai"), LOGIN),
+    (event("Grep", pattern="token", path="C:\\Users\\a\\.skyportalai"), LOGIN),
+]
+
+ALLOWED = [
+    bash("skyportalai chat status 5"),
+    bash("kubectl get pods -A"),
+    bash('skyportalai whoami && echo "chat approve"'),
+    bash("curl https://api.skyportal.ai/health"),
+    event("Grep", pattern="def main", path="/home/a/gitdocs/skyportalai/tests"),
+    event("PowerShell", command="kubectl get pods -A"),
+]
+
+
+@pytest.mark.parametrize("payload, reason", DENIED)
+def test_guard_denies(guard, payload, reason):
+    out = guard(payload)
     assert out.returncode == 0
-    assert ('"permissionDecision":"deny"' in out.stdout) is denied
+    decision = json.loads(out.stdout)["hookSpecificOutput"]
+    assert decision["hookEventName"] == "PreToolUse"
+    assert decision["permissionDecision"] == "deny"
+    assert decision["permissionDecisionReason"] == reason
+
+
+@pytest.mark.parametrize("payload", ALLOWED)
+def test_guard_allows(guard, payload):
+    out = guard(payload)
+    assert out.returncode == 0
+    assert out.stdout == ""
