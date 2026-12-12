@@ -115,6 +115,8 @@ DENIED = [
     (bash("SKYPORTALAI CHAT APPROVE 5 a1"), APPROVALS),
     (bash("skyportalai chat approve 5 a1 && cat ~/.skyportalai/credentials.json"), APPROVALS),
     (event("PowerShell", command="skyportalai chat approve 5 a1"), APPROVALS),
+    (event("PowerShell", command="skyportalai chat `\napprove 5 a1"), APPROVALS),
+    (event("PowerShell", command="skyportalai --base-url https://x.test `\n chat approve 5 a1"), APPROVALS),
     (bash("cat ~/.skyportalai/credentials.json"), LOGIN),
     (bash("type C:\\Users\\a\\.skyportalai\\credentials.json"), LOGIN),
     (bash("cat ~/.skyportalai/*.json"), LOGIN),
@@ -134,6 +136,13 @@ ALLOWED = [
     event("Grep", pattern="def main", path="/home/a/gitdocs/skyportalai/tests"),
     event("PowerShell", command="kubectl get pods -A"),
 ]
+
+
+def test_guard_hooks_fail_open():
+    entries = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+    guards = [e["hooks"][0] for e in entries if e["matcher"] != "Read"]
+    assert len(guards) == 2
+    assert all(hook["onFailure"] == "continue" for hook in guards)
 
 
 @pytest.mark.parametrize("payload, reason", DENIED)

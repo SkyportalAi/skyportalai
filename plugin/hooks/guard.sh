@@ -1,6 +1,6 @@
 #!/bin/sh
 input=$(cat)
-norm=$(printf '%s' "$input" | sed -e 's/\\\\/ /g' -e 's/\\"//g' -e 's/\\[tnr]/ /g' -e "s/[\"']//g")
+norm=$(printf '%s' "$input" | sed -e 's/\\\\/ /g' -e 's/\\"//g' -e 's/\\[tnr]/ /g' -e 's/`//g' -e "s/[\"']//g")
 
 deny() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$1"
