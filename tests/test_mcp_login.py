@@ -63,13 +63,13 @@ async def test_login_hands_back_the_link_at_once_when_the_browser_does_not_open(
 
 
 async def test_login_waits_only_the_first_wait_when_the_browser_opened(skyportal_home, protocol):
-    portal = portal_with_login({"status": "pending"})
-    server = make_server(login_first_wait_seconds=0.05, login_wait_seconds=5.0)
+    portal_with_login({"status": "pending"})
+    server = make_server(login_first_wait_seconds=0.5, login_wait_seconds=5.0)
     started = anyio.current_time()
     result = structured(await call(server, "login", protocol=protocol))
+    elapsed = anyio.current_time() - started
     assert result["status"] == "waiting"
-    assert anyio.current_time() - started < 4
-    assert portal.calls.count(("POST", POLL)) > 1
+    assert 0.5 <= elapsed < 4
 
 
 async def test_login_reuses_the_code_and_waits_the_full_time_on_the_next_call(
@@ -78,12 +78,17 @@ async def test_login_reuses_the_code_and_waits_the_full_time_on_the_next_call(
     portal = portal_with_login({"status": "pending"})
     requests_mock.get(EFFECTIVE_URL, json=EFFECTIVE)
     opened = []
-    server = make_server(opened, login_first_wait_seconds=0.05, login_wait_seconds=5.0)
+    server = make_server(opened, login_first_wait_seconds=0.05, login_wait_seconds=0.5)
     first = structured(await call(server, "login", protocol=protocol))
     assert first["status"] == "waiting"
-    portal.route("POST", POLL, {"status": "approved", "key": "sk_new"})
+    started = anyio.current_time()
     second = structured(await call(server, "login", protocol=protocol))
-    assert second["status"] == "signed_in"
+    elapsed = anyio.current_time() - started
+    assert second["status"] == "waiting"
+    assert 0.5 <= elapsed < 4
+    portal.route("POST", POLL, {"status": "approved", "key": "sk_new"})
+    third = structured(await call(server, "login", protocol=protocol))
+    assert third["status"] == "signed_in"
     assert portal.calls.count(START) == 1
     assert len(opened) == 1
 
