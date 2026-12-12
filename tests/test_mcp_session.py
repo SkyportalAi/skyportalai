@@ -1,5 +1,6 @@
 """The MCP server's skeleton: its credential and base URL, its errors, its shared state and its entry point."""
 
+import importlib.util
 import os
 
 import pytest
@@ -9,6 +10,7 @@ from mcp_helpers import BASE, STARTED, FakePortal, call, make_server, save_crede
 from pydantic import BaseModel
 
 from skyportalai import APIConnectionError, APIError, AuthenticationError
+from skyportalai.mcp import __main__ as entry_point
 from skyportalai.mcp.__main__ import main
 from skyportalai.mcp.server import app_state
 from skyportalai.mcp.session import SkyportalSession, skyportal_errors
@@ -32,6 +34,18 @@ def test_placeholders_count_as_unset(value):  # Review Focus 1
     env = {"SKYPORTALAI_API_KEY": value, "SKYPORTALAI_BASE_URL": "${user_config.base_url}", "PATH": "/bin"}
     scrub_placeholder_env(env)
     assert env == {"PATH": "/bin"}
+
+
+def test_an_emptied_base_url_takes_the_access_token_with_it():
+    env = {"SKYPORTALAI_BASE_URL": "${user_config.base_url}", "SKYPORTALAI_ACCESS_TOKEN": "tok_selfhosted", "PATH": "/bin"}
+    scrub_placeholder_env(env)
+    assert env == {"PATH": "/bin"}
+
+
+def test_an_emptied_api_key_leaves_the_access_token():
+    env = {"SKYPORTALAI_API_KEY": "", "SKYPORTALAI_BASE_URL": "https://self.test", "SKYPORTALAI_ACCESS_TOKEN": "tok"}
+    scrub_placeholder_env(env)
+    assert env == {"SKYPORTALAI_BASE_URL": "https://self.test", "SKYPORTALAI_ACCESS_TOKEN": "tok"}
 
 
 def test_real_values_are_kept():
@@ -156,3 +170,16 @@ def test_main_scrubs_and_serves_stdio(monkeypatch):
     monkeypatch.setenv("SKYPORTALAI_API_KEY", "${user_config.api_key}")
     main()
     assert served == [("skyportalai", "stdio", None)]
+
+
+def test_without_the_mcp_extra_the_script_prints_the_install_hint(monkeypatch, capsys):
+    real_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        entry_point.importlib.util, "find_spec", lambda name, *a: None if name == "mcp" else real_find_spec(name, *a)
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert 'pip install "skyportalai[mcp]"' in err
+    assert "missing: mcp" in err

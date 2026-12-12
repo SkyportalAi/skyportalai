@@ -10,7 +10,10 @@ MCP_USER_AGENT = f"skyportalai-mcp/{__version__}"
 
 # The plugin passes its settings in these variables. One the person left empty arrives
 # empty or as the unexpanded `${user_config.<name>}` reference.
-_PLUGIN_SETTINGS = ("SKYPORTALAI_API_KEY", "SKYPORTALAI_BASE_URL")
+_BASE_URL = "SKYPORTALAI_BASE_URL"
+_PLUGIN_SETTINGS = ("SKYPORTALAI_API_KEY", _BASE_URL)
+# A token from the shell belongs to a host the plugin's empty base URL no longer names.
+_ACCESS_TOKEN = "SKYPORTALAI_ACCESS_TOKEN"
 
 
 @dataclass(frozen=True)
@@ -35,3 +38,5 @@ def scrub_placeholder_env(environ: MutableMapping[str, str] = os.environ) -> Non
     for name in _PLUGIN_SETTINGS:
         if name in environ and _is_placeholder(environ[name]):
             del environ[name]
+            if name == _BASE_URL:
+                environ.pop(_ACCESS_TOKEN, None)
