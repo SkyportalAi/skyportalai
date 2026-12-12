@@ -74,7 +74,7 @@ def test_a_new_login_is_used_without_restarting(skyportal_home, requests_mock): 
 
 
 def test_no_credential_asks_for_login(skyportal_home):
-    with pytest.raises(ToolError, match="Call the login tool"):
+    with pytest.raises(ToolError, match="Call the login tool, or tell the person to run /skyportalai:setup"):
         SkyportalSession(BASE).api()
 
 

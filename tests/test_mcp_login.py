@@ -186,6 +186,8 @@ async def test_login_without_the_code_endpoint(skyportal_home, protocol):
     result = structured(await call(make_server(), "login", protocol=protocol))
     assert result["status"] == "unavailable"
     assert SkyportalClient(BASE).api_key_url() in result["message"]
+    assert "the `api_key` setting of the skyportalai plugin in Claude Code" in result["message"]
+    assert "Never paste the key into the chat." in result["message"]
 
 
 def test_flow_reuses_the_code_until_it_expires(skyportal_home):

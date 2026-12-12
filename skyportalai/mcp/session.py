@@ -11,7 +11,7 @@ from .._exceptions import APIConnectionError, AuthenticationError, SkyportalErro
 from ..shell.portal import CredentialStore, PortalError, SkyportalClient
 from .settings import MCP_USER_AGENT
 
-NOT_SIGNED_IN = "Not signed in to skyportalai. Call the login tool, or run /skyportalai:setup."
+NOT_SIGNED_IN = "Not signed in to skyportalai. Call the login tool, or tell the person to run /skyportalai:setup."
 KEY_REJECTED = (
     "The API key in the plugin settings was rejected. "
     "Change it in the plugin settings, or clear it to sign in with the browser."

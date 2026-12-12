@@ -170,7 +170,11 @@ async def login(ctx: Context) -> LoginResult:
         if pending is None:
             return LoginResult(
                 status="unavailable",
-                message=f"This skyportalai deployment has no browser login. Create an API key at {portal.api_key_url()}.",
+                message=(
+                    "This skyportalai deployment has no browser login. "
+                    f"Create an API key at {portal.api_key_url()} and have the person put it in this server's settings "
+                    "(the `api_key` setting of the skyportalai plugin in Claude Code). Never paste the key into the chat."
+                ),
             )
         handshake = pending.login
         deadline = anyio.current_time() + _wait_seconds(pending, settings)
