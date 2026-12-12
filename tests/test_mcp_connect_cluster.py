@@ -5,6 +5,8 @@ import pytest
 import yaml
 from mcp_helpers import BASE, answer_with, call, cancel, decline, make_server, save_credential, structured
 
+from skyportalai.mcp import clusters
+
 pytestmark = pytest.mark.anyio
 
 URL = f"{BASE}/api/v1/infrastructure/kubernetes/"
@@ -65,6 +67,17 @@ async def test_an_emptied_name_falls_back_to_the_default(skyportal_home, protoco
     await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
                answer=answer_with(name="  ", environment="Dev"))
     assert requests_mock.last_request.json()["name"] == "prod"
+
+
+async def test_a_form_without_the_pin_sends_nothing(skyportal_home, protocol, monkeypatch, requests_mock):
+    write_kubeconfig(skyportal_home, monkeypatch)
+    unpinned = clusters.confirmation_form
+    monkeypatch.setattr(clusters, "confirmation_form", lambda default_name, shown=None: unpinned(default_name))
+    answer = answer_with(name="prod", environment="Dev")
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
+    assert structured(result)["status"] == "not_sent"
+    assert "nothing was sent" in structured(result)["message"]
+    assert not requests_mock.called
 
 
 async def test_closing_the_form_sends_nothing(skyportal_home, protocol, monkeypatch, requests_mock):

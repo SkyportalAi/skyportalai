@@ -25,6 +25,7 @@ Environment = Literal["Production", "Staging", "Dev", "Custom"]
 NO_FORMS = "This client can't show forms, so nothing was sent."
 NOTHING_SENT = "Nothing was sent."
 CHANGED = "The kubeconfig changed while the form was open, so nothing was sent."
+UNPINNED = "The form did not say which context it showed, so nothing was sent."
 
 
 class ClusterConfirmation(BaseModel):
@@ -70,7 +71,7 @@ async def ask_to_send(ctx: Context, context: str | None, name: str | None) -> El
         return NotAsked(str(error))
     message = (
         f"Send the Kubernetes context '{found.context}' ({shown(found.server)}) to skyportalai? "
-        "Its credentials go to skyportalai encrypted and are never shown to Claude. "
+        "Its credentials go to skyportalai encrypted and are never shown to the AI assistant. "
         "Production refuses destructive commands."
     )
     return Elicit(message, confirmation_form(name or found.context, found))
@@ -82,7 +83,7 @@ async def connect_kubernetes_cluster(
     context: str | None = None,
     name: str | None = None,
 ) -> ClusterConnection:
-    """Send the person's current Kubernetes context to skyportalai, after they confirm a form. The person's kubeconfig and their confirmation never come from you; pass context only to pick another context than the current one."""  # noqa: E501
+    """Send the person's current Kubernetes context to skyportalai, after they confirm a form. The person's kubeconfig and their confirmation never come from you; pass context only to pick another context than the current one."""
     state = app_state(ctx)
     allow_loopback = state.session.is_loopback()
 
@@ -120,8 +121,11 @@ async def connect_kubernetes_cluster(
                 status="not_sent", message=reason
             )
         case AcceptedElicitation(data=form):
-            pinned = getattr(type(form), "shown_context", None)
-            found = await read(pinned or context, getattr(type(form), "shown_server", None))
+            pinned_context = getattr(type(form), "shown_context", None)
+            pinned_server = getattr(type(form), "shown_server", None)
+            if pinned_context is None or pinned_server is None:
+                return ClusterConnection(status="not_sent", message=UNPINNED)
+            found = await read(pinned_context, pinned_server)
             if isinstance(found, ClusterConnection):
                 return found
             with skyportal_errors(state.session):
