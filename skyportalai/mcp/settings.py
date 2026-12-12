@@ -19,6 +19,7 @@ class ServerSettings:
 
     ask_wait_seconds: float = 120.0
     login_wait_seconds: float = 120.0
+    login_first_wait_seconds: float = 30.0  # for a new code, when the browser opened; never beyond login_wait_seconds
     poll_interval: float = 1.0
     login_poll_interval: float | None = None  # None waits the interval skyportalai asks for
     max_messages: int = 20

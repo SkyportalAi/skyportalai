@@ -2,12 +2,15 @@
 
 import subprocess
 
+import anyio
 import pytest
 from mcp_helpers import BASE, EFFECTIVE, STARTED, FakePortal, call, make_server, save_credential, structured
 
 from skyportalai.mcp import login as login_module
 from skyportalai.mcp.login import LoginFlow, open_in_browser
-from skyportalai.mcp.session import ACCESS_TOKEN_REJECTED, KEY_REJECTED
+from skyportalai.mcp.server import build_server
+from skyportalai.mcp.session import ACCESS_TOKEN_REJECTED, KEY_REJECTED, SkyportalSession
+from skyportalai.mcp.settings import ServerSettings
 from skyportalai.shell.portal import CredentialStore, SkyportalClient
 
 pytestmark = pytest.mark.anyio
@@ -45,6 +48,51 @@ async def test_login_hands_back_the_link_while_waiting(skyportal_home, protocol)
     assert result["user_code"] == "BCDF-GHJK"
     assert "create an account" in result["message"]
     assert "device-secret" not in str(result)
+
+
+async def test_login_hands_back_the_link_at_once_when_the_browser_does_not_open(skyportal_home, protocol):
+    portal = portal_with_login({"status": "pending"})
+    opened = []
+    server = make_server(opened, browser=False, login_wait_seconds=5.0)
+    result = structured(await call(server, "login", protocol=protocol))
+    assert result["status"] == "waiting"
+    assert result["verification_url"] == STARTED["verification_uri_complete"]
+    assert result["user_code"] == "BCDF-GHJK"
+    assert portal.calls.count(("POST", POLL)) == 1
+    assert opened == [STARTED["verification_uri_complete"]]
+
+
+async def test_login_waits_only_the_first_wait_when_the_browser_opened(skyportal_home, protocol):
+    portal = portal_with_login({"status": "pending"})
+    server = make_server(login_first_wait_seconds=0.05, login_wait_seconds=5.0)
+    started = anyio.current_time()
+    result = structured(await call(server, "login", protocol=protocol))
+    assert result["status"] == "waiting"
+    assert anyio.current_time() - started < 4
+    assert portal.calls.count(("POST", POLL)) > 1
+
+
+async def test_login_reuses_the_code_and_waits_the_full_time_on_the_next_call(
+    skyportal_home, protocol, requests_mock
+):
+    portal = portal_with_login({"status": "pending"})
+    requests_mock.get(EFFECTIVE_URL, json=EFFECTIVE)
+    opened = []
+    server = make_server(opened, login_first_wait_seconds=0.05, login_wait_seconds=5.0)
+    first = structured(await call(server, "login", protocol=protocol))
+    assert first["status"] == "waiting"
+    portal.route("POST", POLL, {"status": "approved", "key": "sk_new"})
+    second = structured(await call(server, "login", protocol=protocol))
+    assert second["status"] == "signed_in"
+    assert portal.calls.count(START) == 1
+    assert len(opened) == 1
+
+
+async def test_login_with_a_bad_base_url_is_a_tool_error(skyportal_home, protocol):
+    server = build_server(ServerSettings(), session=SkyportalSession("not a url"), open_url=lambda url: True)
+    result = await call(server, "login", protocol=protocol)
+    assert result.is_error
+    assert "Invalid base_url" in result.content[0].text
 
 
 async def test_login_keeps_the_code_between_calls(skyportal_home, protocol):
@@ -149,7 +197,7 @@ def test_flow_reuses_the_code_until_it_expires(skyportal_home):
     client = SkyportalClient(BASE)
     first = flow.current(client)
     now[0] += 599
-    assert flow.current(client) == first
+    assert flow.current(client).login == first.login
     assert portal.calls.count(START) == 1
     assert len(opened) == 1
     now[0] += 2

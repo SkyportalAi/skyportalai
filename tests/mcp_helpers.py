@@ -33,13 +33,15 @@ def save_credential(token: str, base_url: str = BASE) -> None:
     CredentialStore.save({"access_token": token, "token_type": "Bearer", "base_url": base_url})
 
 
-def make_server(opened: list[str] | None = None, **settings) -> MCPServer:
-    """A server for BASE that barely waits, and lists in `opened` the links it would open in a browser."""
+def make_server(opened: list[str] | None = None, *, browser: bool = True, **settings) -> MCPServer:
+    """A server for BASE that barely waits, and lists in `opened` the links it would open in a browser.
+
+    `browser=False` is a machine where opening the link fails."""
     links = [] if opened is None else opened
 
     def open_url(url: str) -> bool:
         links.append(url)
-        return True
+        return browser
 
     quick = {"ask_wait_seconds": 0.05, "login_wait_seconds": 0.05, "poll_interval": 0, "login_poll_interval": 0}
     return build_server(ServerSettings(**(quick | settings)), session=SkyportalSession(BASE), open_url=open_url)

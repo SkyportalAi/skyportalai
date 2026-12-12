@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import anyio
 from mcp.server.mcpserver import Context
@@ -18,6 +18,7 @@ from ..shell.portal import DeviceLogin, PortalError, SkyportalClient
 from ..types import EffectivePermissions
 from .server import app_state
 from .session import SkyportalSession, skyportal_errors
+from .settings import ServerSettings
 
 
 def open_in_browser(url: str) -> bool:
@@ -39,6 +40,12 @@ def open_in_browser(url: str) -> bool:
     return True
 
 
+class Pending(NamedTuple):
+    login: DeviceLogin
+    new: bool
+    browser_opened: bool
+
+
 class LoginFlow:
     """The device code waiting for approval, kept from one `login` call to the next."""
 
@@ -47,21 +54,22 @@ class LoginFlow:
         self._clock = clock
         self._lock = threading.Lock()
         self._login: DeviceLogin | None = None
+        self._browser_opened = False
         self._expires_at = 0.0
 
-    def current(self, portal: SkyportalClient) -> DeviceLogin | None:
+    def current(self, portal: SkyportalClient) -> Pending | None:
         """The code to approve: the pending one, or a new one that opens the browser. None without code login."""
         with self._lock:
             if self._login is not None and self._clock() < self._expires_at:
-                return self._login
+                return Pending(self._login, new=False, browser_opened=self._browser_opened)
             self._login = None
             login = portal.begin_device_login()
             if login is None:
                 return None
-            self._open_url(login.verification_uri_complete)
+            self._browser_opened = self._open_url(login.verification_uri_complete)
             self._login = login
             self._expires_at = self._clock() + login.expires_in
-            return login
+            return Pending(login, new=True, browser_opened=self._browser_opened)
 
     def forget(self) -> None:
         with self._lock:
@@ -140,22 +148,32 @@ def _waiting(login: DeviceLogin) -> LoginResult:
     )
 
 
+def _wait_seconds(pending: Pending, settings: ServerSettings) -> float:
+    """How long to wait for approval: not at all when the person has no browser to approve in."""
+    if not pending.new:
+        return settings.login_wait_seconds
+    if not pending.browser_opened:
+        return 0.0
+    return min(settings.login_first_wait_seconds, settings.login_wait_seconds)
+
+
 async def login(ctx: Context) -> LoginResult:
     """Sign in to skyportalai in the browser. The API key is saved on this machine and never shown."""
     state = app_state(ctx)
     session, flow, settings = state.session, state.login, state.settings
-    portal = session.portal()
     with skyportal_errors(session):
+        portal = session.portal()
         existing = await anyio.to_thread.run_sync(_check_saved_login, session)
         if existing is not None:
             return existing
-        handshake = await anyio.to_thread.run_sync(flow.current, portal)
-        if handshake is None:
+        pending = await anyio.to_thread.run_sync(flow.current, portal)
+        if pending is None:
             return LoginResult(
                 status="unavailable",
                 message=f"This skyportalai deployment has no browser login. Create an API key at {portal.api_key_url()}.",
             )
-        deadline = anyio.current_time() + settings.login_wait_seconds
+        handshake = pending.login
+        deadline = anyio.current_time() + _wait_seconds(pending, settings)
         pause = settings.login_poll_interval if settings.login_poll_interval is not None else handshake.interval
         while True:
             try:
