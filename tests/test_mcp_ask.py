@@ -36,6 +36,13 @@ async def test_ask_without_server_ids_leaves_the_scope_out(skyportal_home, proto
     assert requests_mock.request_history[0].json() == {"message": "Hi"}
 
 
+STATE_NEXT_STEP = {
+    "awaiting_input": "Show them the question",
+    "awaiting_approval": "Call review_approval",
+    "processing": "chat_status",
+}
+
+
 @pytest.mark.parametrize(
     ("status", "state"),
     [("awaiting_input", "reply_in_browser"), ("awaiting_approval", "needs_approval"), ("processing", "working")],
@@ -51,8 +58,27 @@ async def test_ask_holds_the_message_while_the_chat_is_busy(
         pending_approvals=[{"approval_id": "a1", "type": "bash_command", "command": "df -h"}],
     )
     result = await call(make_server(), "ask", {"question": "And now?", "chat_id": 5}, protocol=protocol)
-    assert structured(result)["state"] == state
+    turn = structured(result)
+    assert turn["state"] == state
     assert not sent_messages(requests_mock)
+    assert turn["next_step"].startswith("Your question was not sent")
+    assert "Ask again once the chat is answered" in turn["next_step"]
+    assert STATE_NEXT_STEP[status] in turn["next_step"]
+
+
+async def test_ask_holds_the_message_when_the_chat_turns_busy_during_the_send(
+    skyportal_home, protocol, requests_mock
+):
+    save_credential("sk_saved")
+    serve_messages(requests_mock, [message(1, text="Done.")], "idle")
+    requests_mock.get(f"{CHAT}/status/", [{"json": {"status": "idle"}}, {"json": {"status": "processing"}}])
+    requests_mock.post(f"{CHAT}/message/", status_code=409, json={"detail": "busy"})
+    result = await call(make_server(), "ask", {"question": "And now?", "chat_id": 5}, protocol=protocol)
+    turn = structured(result)
+    assert turn["state"] == "working"
+    assert turn["next_step"].startswith("Your question was not sent")
+    assert "chat_status" in turn["next_step"]
+    assert len(sent_messages(requests_mock)) == 1
 
 
 async def test_ask_reports_working_after_the_wait(skyportal_home, protocol, requests_mock):
