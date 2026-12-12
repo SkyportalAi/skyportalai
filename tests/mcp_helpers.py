@@ -34,9 +34,7 @@ def save_credential(token: str, base_url: str = BASE) -> None:
 
 
 def make_server(opened: list[str] | None = None, *, browser: bool = True, **settings) -> MCPServer:
-    """A server for BASE that barely waits, and lists in `opened` the links it would open in a browser.
-
-    `browser=False` is a machine where opening the link fails."""
+    """A server for BASE that barely waits, lists in `opened` the links it would open, and fails to open them if not `browser`."""
     links = [] if opened is None else opened
 
     def open_url(url: str) -> bool:
