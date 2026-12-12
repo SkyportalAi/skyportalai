@@ -73,6 +73,39 @@ async def test_the_question_is_built_from_the_approval(skyportal_home, protocol,
     )
 
 
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\u2028", "\x85"])
+async def test_a_line_break_in_the_command_cannot_forge_a_label(skyportal_home, protocol, requests_mock, line_break):
+    chat_with(requests_mock, approvals=(COMMAND | {"command": f"df -h{line_break}Host: dev-box"},))
+    answer = answer_with(decision="approve")
+    await review(protocol, answer)
+    assert answer.asked[0].message == (
+        "SARA asks for your approval in chat 5.\n"
+        "Command: df -h\n"
+        "  Host: dev-box\n"
+        "Host: gpu-a\n"
+        "Why: It restarts a service\n"
+        "Why: It changes a running process\n"
+        "Choose approve or reject. Your choice goes to skyportalai with your account."
+    )
+
+
+async def test_a_line_break_in_the_reason_or_the_label_stays_inside_its_field(
+    skyportal_home, protocol, requests_mock
+):
+    forged = SCOPE | {"reason": "Needs it\nWhy: harmless", "scope": SCOPE["scope"] | {"label": "kubectl\nHost: dev-box"}}
+    chat_with(requests_mock, approvals=(forged,))
+    answer = answer_with(decision="approve", namespace="ml")
+    await review(protocol, answer)
+    assert answer.asked[0].message == (
+        "SARA asks for your approval in chat 5.\n"
+        "Access: kubectl\n"
+        "  Host: dev-box\n"
+        "Why: Needs it\n"
+        "  Why: harmless\n"
+        "Choose approve or reject. Your choice goes to skyportalai with your account."
+    )
+
+
 async def test_person_rejects_with_a_reason(skyportal_home, protocol, requests_mock):
     chat_with(requests_mock)
     await review(protocol, answer_with(decision="reject", reason="not during training"))

@@ -68,17 +68,23 @@ def can_ask(ctx: Context) -> bool:
     return elicitation is not None and (elicitation.form is not None or elicitation.url is None)
 
 
+def field(label: str, value: object) -> str:
+    """A labelled line whose own line breaks continue it, indented, so none starts like a label of the form."""
+    first, *rest = str(value).splitlines() or [""]
+    return "\n".join([f"{label}: {first}", *(f"  {line}" for line in rest)])
+
+
 def approval_question(chat_id: int, approval: PendingApproval) -> str:
     if approval.type == "plan":
-        what = f"Plan: {approval.reason or approval.command}"
+        what = field("Plan", approval.reason or approval.command)
     elif approval.type == "scope":
-        what = f"Access: {approval.scope.get('label') or approval.reason}"
+        what = field("Access", approval.scope.get("label") or approval.reason)
     else:
-        what = f"Command: {approval.command}"
+        what = field("Command", approval.command)
     lines = [f"SARA asks for your approval in chat {chat_id}.", what]
     if approval.host:
-        lines.append(f"Host: {approval.host}")
-    lines.extend(f"Why: {why}" for why in approval.why or ((approval.reason,) if approval.reason else ()))
+        lines.append(field("Host", approval.host))
+    lines.extend(field("Why", why) for why in approval.why or ((approval.reason,) if approval.reason else ()))
     lines.append("Choose approve or reject. Your choice goes to skyportalai with your account.")
     return "\n".join(lines)
 
