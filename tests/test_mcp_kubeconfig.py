@@ -128,7 +128,8 @@ def test_the_loopback_refusal_does_not_repeat_the_userinfo(tmp_path):
     kubeconfig(tmp_path / "config", server="https://admin:hunter2@127.0.0.1:6443")
     with pytest.raises(KubeconfigRefused) as refused:
         extract_context([tmp_path / "config"])
-    assert "hunter2" not in str(refused.value) and "127.0.0.1:6443" in str(refused.value)
+    assert str(refused.value).startswith("The API server https://127.0.0.1:6443 is only reachable")
+    assert "hunter2" not in str(refused.value) and "admin:" not in str(refused.value)
 
 
 PEM = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----\n"
@@ -208,7 +209,7 @@ def test_names_a_missing_file(tmp_path):
     (tmp_path / "config").write_text(yaml.safe_dump(document))
     with pytest.raises(KubeconfigRefused, match="the certificate-authority file") as refused:
         extract_context([tmp_path / "config"])
-    assert "prod" in str(refused.value) and "ca.crt" not in str(refused.value)
+    assert "prod" in str(refused.value) and "certs/" not in str(refused.value)
 
 
 def test_skips_an_entry_whose_name_is_not_a_string(tmp_path):

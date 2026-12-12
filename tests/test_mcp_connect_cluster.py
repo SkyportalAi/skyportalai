@@ -46,7 +46,7 @@ async def test_connect_sends_one_context_after_the_person_confirms(
     assert structured(result)["status"] == "connected" and structured(result)["cluster_id"] == 31
     assert structured(result)["connection_verified"] is True
     assert TOKEN not in result.model_dump_json()
-    assert "https://k8s.example.com:6443" in answer.asked[0].message
+    assert "context 'prod' (https://k8s.example.com:6443)" in answer.asked[0].message
     assert answer.asked[0].requested_schema["properties"]["name"]["default"] == "prod"
     assert answer.asked[0].requested_schema["properties"]["environment"]["default"] == "Custom"
 
@@ -223,7 +223,9 @@ async def test_the_form_and_the_result_never_repeat_the_server_userinfo(
     requests_mock.post(URL, json=CREATED, status_code=201)
     answer = answer_with(name="x", environment="Dev")
     result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
-    assert "hunter2" not in answer.asked[0].message and "k8s.example.com:6443" in answer.asked[0].message
+    message = answer.asked[0].message
+    assert "context 'prod' (https://k8s.example.com:6443)" in message
+    assert "hunter2" not in message and "admin:" not in message
     assert "hunter2" not in result.model_dump_json()
 
 
