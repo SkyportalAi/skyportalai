@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "onFailure": "continue",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\""
+          }
+        ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "powershell",
+            "onFailure": "continue",
+            "command": "$i=[Console]::In.ReadToEnd();$b=[string][char]92;$q=[string][char]34;$a=[string][char]39;$n=$i.Replace([string][char]96,'').Replace($b+$b,' ').Replace($b+$q,'').Replace($b+'t',' ').Replace($b+'n',' ').Replace($b+'r',' ').Replace($q,'').Replace($a,'');$r='';if($n -match 'skyportalai(\\.exe)?(\\s+-\\S+(\\s+[^-\\s]\\S*)?)*\\s+chat\\s+(approve|reject)'){$r='Approvals belong to the person. Call review_approval: it shows them a form.'}elseif($i -match '\\.skyportal(ai)?([^a-z0-9_.-]|$)'){$r='The skyportalai login stays out of the conversation.'};if($r){Write-Output ('{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"'+$r+'\"}}')}"
+          }
+        ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Read(~/.skyportalai/**)",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"The skyportalai login stays out of the conversation.\"}}'"
+          }
+        ]
+      }
+    ]
+  }
+}
