@@ -131,7 +131,7 @@ def _check_saved_login(session: SkyportalSession) -> LoginResult | None:
     return LoginResult(
         status="already_signed_in",
         username=permissions.username,
-        message=f"Already signed in as {permissions.username}.",
+        message=f"Already signed in as {permissions.username}. Nothing changed.",
     )
 
 
@@ -158,7 +158,7 @@ def _wait_seconds(pending: Pending, settings: ServerSettings) -> float:
 
 
 async def login(ctx: Context) -> LoginResult:
-    """Sign in to skyportalai in the browser. The API key is saved on this machine and never shown."""
+    """Sign in to skyportalai in the browser, or say that the person is already signed in. The API key is saved on this machine and never shown."""
     state = app_state(ctx)
     session, flow, settings = state.session, state.login, state.settings
     with skyportal_errors(session):
@@ -192,7 +192,7 @@ async def login(ctx: Context) -> LoginResult:
                 return LoginResult(
                     status="signed_in",
                     username=username,
-                    message=f"Signed in as {username}.",
+                    message=f"Signed in just now as {username}.",
                 )
             if anyio.current_time() >= deadline:
                 return _waiting(handshake)

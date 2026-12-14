@@ -35,6 +35,7 @@ async def test_login_signs_in_without_showing_the_key(skyportal_home, protocol, 
     result = await call(make_server(opened), "login", protocol=protocol)
     assert structured(result)["status"] == "signed_in"
     assert structured(result)["username"] == "ana"
+    assert structured(result)["message"] == "Signed in just now as ana."
     assert CredentialStore.load()["access_token"] == "sk_new"
     assert "sk_new" not in result.model_dump_json()
     assert opened == [STARTED["verification_uri_complete"]]
@@ -119,6 +120,7 @@ async def test_login_skips_the_browser_when_the_key_works(skyportal_home, protoc
     result = structured(await call(make_server(opened), "login", protocol=protocol))
     assert result["status"] == "already_signed_in"
     assert result["username"] == "ana"
+    assert result["message"] == "Already signed in as ana. Nothing changed."
     assert START not in portal.calls
     assert opened == []
 
