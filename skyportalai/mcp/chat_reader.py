@@ -133,8 +133,8 @@ def build_turn(
     elif status.status == "awaiting_input":
         state = "reply_in_browser"
         next_step = (
-            f"SARA asked something the person answers at browser_url, in chat {chat_id}. "
-            "Show them the question; don't send an answer yourself."
+            f"SARA is waiting for the person to reply in chat {chat_id}, at browser_url. "
+            "Show them SARA's last message, and don't answer for them."
         )
     else:
         state = "failed"

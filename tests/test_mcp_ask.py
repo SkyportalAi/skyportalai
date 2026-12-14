@@ -47,7 +47,7 @@ async def test_ask_without_server_ids_leaves_the_scope_out(skyportal_home, proto
 
 
 STATE_NEXT_STEP = {
-    "awaiting_input": "Show them the question",
+    "awaiting_input": "SARA is waiting for the person to reply",
     "awaiting_approval": "Call review_approval",
     "processing": "chat_status",
 }

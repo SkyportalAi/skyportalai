@@ -6,6 +6,10 @@ from mcp_helpers import BASE, call, make_server, save_credential, structured
 pytestmark = pytest.mark.anyio
 
 CHAT = f"{BASE}/api/v1/agent/chat/5"
+WAITING_FOR_REPLY = (
+    "SARA is waiting for the person to reply in chat 5, at browser_url. "
+    "Show them SARA's last message, and don't answer for them."
+)
 
 
 def message(sequence, role="assistant", **extra):
@@ -65,7 +69,17 @@ async def test_chat_status_sends_secrets_to_the_browser(skyportal_home, protocol
     turn = await status_of(protocol)
     assert (turn["state"], turn["question_sequence"]) == ("reply_in_browser", None)
     assert turn["browser_url"] == f"{BASE}/agent/"
-    assert "chat 5" in turn["next_step"] and "browser_url" in turn["next_step"]
+    assert turn["next_step"] == WAITING_FOR_REPLY
+
+
+async def test_chat_status_waiting_for_input_with_no_question_does_not_say_sara_asked(
+    skyportal_home, protocol, requests_mock
+):
+    chat_with(requests_mock, "awaiting_input", [message(1, role="user"), message(2, role="tool")])
+    turn = await status_of(protocol)
+    assert (turn["state"], turn["question_sequence"]) == ("reply_in_browser", None)
+    assert turn["next_step"] == WAITING_FOR_REPLY
+    assert "asked" not in turn["next_step"]
 
 
 async def test_chat_status_of_a_chat_that_stopped(skyportal_home, protocol, requests_mock):
