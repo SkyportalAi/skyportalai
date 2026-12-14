@@ -53,8 +53,8 @@ def _in_wsl() -> bool:
     )
 
 
-def _start(argv: list[str], *, wait: bool) -> bool:
-    """Start an opener with its output away from the MCP stream. With wait, True unless it exits with an error."""
+def _start(argv: list[str]) -> bool:
+    """Start an opener with its output away from the MCP stream. True unless it exits with an error within 2 s."""
     try:
         process = subprocess.Popen(
             argv,
@@ -63,8 +63,6 @@ def _start(argv: list[str], *, wait: bool) -> bool:
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-        if not wait:
-            return True
         try:
             return process.wait(timeout=OPENER_CHECK_SECONDS) == 0
         except subprocess.TimeoutExpired:
@@ -84,16 +82,13 @@ def open_in_browser(url: str) -> bool:
             return False
         return True
     if _in_wsl():
-        wslview = shutil.which("wslview")
-        if wslview:
-            return _start([wslview, url], wait=True)
-        explorer = shutil.which("explorer.exe")
-        return _start([explorer, url], wait=False) if explorer else False
+        rundll32 = shutil.which("rundll32.exe")
+        return _start([rundll32, "url.dll,FileProtocolHandler", url]) if rundll32 else False
     if sys.platform == "darwin":
-        return _start(["open", url], wait=True)
+        return _start(["open", url])
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return False
-    return _start(["xdg-open", url], wait=True)
+    return _start(["xdg-open", url])
 
 
 class Pending(NamedTuple):

@@ -319,29 +319,43 @@ def test_wsl_without_an_opener_runs_nothing(monkeypatch, opener):
     assert opener.launched == []
 
 
-def test_wsl_with_only_explorer_starts_it_without_waiting(monkeypatch, opener):
-    on(monkeypatch, "linux", which={"explorer.exe": "/mnt/c/Windows/explorer.exe"}, WSL_DISTRO_NAME="Ubuntu")
-    opener.code = 1
-    assert open_in_browser(LINK) is True
-    assert opener.launched[0][0] == ["/mnt/c/Windows/explorer.exe", LINK]
-    assert opener.waited == []
+RUNDLL = "/mnt/c/Windows/System32/rundll32.exe"
+RUNDLL_PATHS = {"rundll32.exe": RUNDLL}
 
 
-def test_wsl_prefers_wslview_and_checks_its_exit(monkeypatch, opener):
-    paths = {"wslview": "/usr/bin/wslview", "explorer.exe": "/mnt/c/Windows/explorer.exe"}
-    on(monkeypatch, "linux", which=paths, WSL_INTEROP="/run/WSL/1_interop", DISPLAY=":0")
+def test_wsl_opens_the_link_with_rundll32_and_checks_its_exit(monkeypatch, opener):
+    on(monkeypatch, "linux", which=RUNDLL_PATHS, WSL_DISTRO_NAME="Ubuntu", DISPLAY=":0")
     assert open_in_browser(LINK) is True
-    assert [argv for argv, _ in opener.launched] == [["/usr/bin/wslview", LINK]]
+    assert [argv for argv, _ in opener.launched] == [[RUNDLL, "url.dll,FileProtocolHandler", LINK]]
     assert opener.waited == [login_module.OPENER_CHECK_SECONDS]
-    opener.code = 3
+
+
+def test_wsl_rundll32_still_running_means_a_browser_is_starting(monkeypatch, opener):
+    on(monkeypatch, "linux", which=RUNDLL_PATHS, WSL_INTEROP="/run/WSL/1_interop")
+    opener.timeout = True
+    assert open_in_browser(LINK) is True
+
+
+def test_wsl_rundll32_that_fails_means_no_browser(monkeypatch, opener):
+    on(monkeypatch, "linux", which=RUNDLL_PATHS, WSL_DISTRO_NAME="Ubuntu")
+    opener.code = 1
     assert open_in_browser(LINK) is False
 
 
+def test_wsl_never_uses_wslview_or_explorer(monkeypatch, opener):
+    paths = RUNDLL_PATHS | {"wslview": "/usr/bin/wslview", "explorer.exe": "/mnt/c/Windows/explorer.exe"}
+    on(monkeypatch, "linux", which=paths, WSL_DISTRO_NAME="Ubuntu")
+    assert open_in_browser(LINK) is True
+    on(monkeypatch, "linux", which={k: v for k, v in paths.items() if k != "rundll32.exe"}, WSL_DISTRO_NAME="Ubuntu")
+    assert open_in_browser(LINK) is False
+    assert [argv[0] for argv, _ in opener.launched] == [RUNDLL]
+
+
 def test_wsl_is_found_by_the_kernel_release(monkeypatch, opener):
-    on(monkeypatch, "linux", which={"explorer.exe": "/mnt/c/Windows/explorer.exe"}, DISPLAY=":0")
+    on(monkeypatch, "linux", which=RUNDLL_PATHS, DISPLAY=":0")
     monkeypatch.setattr(login_module.platform, "release", lambda: "5.15.167.4-microsoft-standard-WSL2")
     assert open_in_browser(LINK) is True
-    assert opener.launched[0][0][0] == "/mnt/c/Windows/explorer.exe"
+    assert opener.launched[0][0][0] == RUNDLL
 
 
 def test_windows_opens_with_startfile(monkeypatch, opener):
@@ -367,7 +381,7 @@ def test_only_web_links_are_opened(monkeypatch, opener, platform):
     started = []
     monkeypatch.setattr(login_module.os, "startfile", started.append, raising=False)
     if platform == "wsl":
-        on(monkeypatch, "linux", which={"wslview": "/usr/bin/wslview"}, WSL_DISTRO_NAME="Ubuntu")
+        on(monkeypatch, "linux", which=RUNDLL_PATHS, WSL_DISTRO_NAME="Ubuntu")
     else:
         on(monkeypatch, platform, DISPLAY=":0")
     for link in REFUSED_LINKS:
@@ -383,7 +397,7 @@ def test_a_link_with_shell_syntax_is_never_handed_to_an_opener(monkeypatch, open
     started = []
     monkeypatch.setattr(login_module.os, "startfile", started.append, raising=False)
     if platform == "wsl":
-        on(monkeypatch, "linux", which={"wslview": "/usr/bin/wslview"}, WSL_DISTRO_NAME="Ubuntu")
+        on(monkeypatch, "linux", which=RUNDLL_PATHS, WSL_DISTRO_NAME="Ubuntu")
     else:
         on(monkeypatch, platform, DISPLAY=":0")
     for link in SHELL_LINKS:
