@@ -201,6 +201,10 @@ async def test_a_status_that_stays_stale_returns_without_a_second_post(skyportal
     turn = await answer_the_question(protocol, answer_with(answer="gpu-box-3-confirm"))
     assert len(posts(requests_mock)) == 1
     assert "Deleted gpu-box-3." not in turn["messages"]
+    assert turn["next_step"] == (
+        "The person's answer was sent, but SARA has not picked it up yet. "
+        "Tell the person, and call chat_status later; don't show the form again."
+    )
 
 
 async def test_a_new_question_from_sara_closes_the_wait(skyportal_home, protocol, requests_mock):

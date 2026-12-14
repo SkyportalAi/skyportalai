@@ -14,7 +14,7 @@ from skyportalai.mcp import __main__ as entry_point
 from skyportalai.mcp.__main__ import main
 from skyportalai.mcp.server import app_state
 from skyportalai.mcp.session import SkyportalSession, skyportal_errors
-from skyportalai.mcp.settings import MCP_USER_AGENT, scrub_placeholder_env
+from skyportalai.mcp.settings import MCP_USER_AGENT, ServerSettings, scrub_placeholder_env
 from skyportalai.shell.portal import PortalError, SkyportalClient
 
 AUTH_CHECK = f"{BASE}/api/v1/auth/check/"
@@ -108,6 +108,12 @@ def test_sdk_failures_reach_the_model_as_tool_errors(error, message):
     with pytest.raises(ToolError) as raised, skyportal_errors(SkyportalSession(BASE)):
         raise error
     assert str(raised.value) == message
+
+
+def test_a_tool_call_waits_less_than_claude_code_lets_it_run():
+    settings = ServerSettings()
+    assert (settings.ask_wait_seconds, settings.login_wait_seconds) == (100.0, 100.0)
+    assert settings.login_first_wait_seconds == 30.0
 
 
 def refusal_text(error):

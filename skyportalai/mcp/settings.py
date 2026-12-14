@@ -20,8 +20,9 @@ _ACCESS_TOKEN = "SKYPORTALAI_ACCESS_TOKEN"
 class ServerSettings:
     """How long the tools wait on skyportalai, and how much of a chat they return."""
 
-    ask_wait_seconds: float = 120.0
-    login_wait_seconds: float = 120.0
+    # Claude Code moves a tool call that runs past about two minutes to the background.
+    ask_wait_seconds: float = 100.0
+    login_wait_seconds: float = 100.0
     login_first_wait_seconds: float = 30.0  # for a new code, when the browser opened; never beyond login_wait_seconds
     poll_interval: float = 1.0
     login_poll_interval: float | None = None  # None waits the interval skyportalai asks for

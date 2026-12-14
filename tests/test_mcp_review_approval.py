@@ -1,6 +1,7 @@
 """The review_approval tool: the person approves or rejects SARA's command in a form."""
 
 import json
+import time
 
 import pytest
 from mcp_helpers import BASE, answer_with, call, cancel, decline, make_server, save_credential, structured
@@ -10,6 +11,10 @@ pytestmark = pytest.mark.anyio
 CHAT = f"{BASE}/api/v1/agent/chat/5"
 APPROVE_URL = f"{CHAT}/approve/a1/"
 REJECTED = "The person rejected this approval, so SARA did not go ahead with it."
+ANSWER_SENT = (
+    "The person's answer was sent, but SARA has not picked it up yet. "
+    "Tell the person, and call chat_status later; don't show the form again."
+)
 COMMAND = {
     "approval_id": "a1",
     "type": "bash_command",
@@ -228,6 +233,34 @@ async def test_a_stale_status_never_answers_the_card_twice(skyportal_home, proto
     [post] = posts(requests_mock)
     assert post.json() == {"decision": "rejected", "type": "bash_command", "rejection_reason": "no"}
     assert turn["state"] == "needs_approval"
+    assert turn["next_step"] == f"{REJECTED} {ANSWER_SENT}"
+
+
+async def test_an_approval_that_stays_listed_says_the_answer_was_sent(skyportal_home, protocol, requests_mock):
+    chat_with(requests_mock, stale=True)
+    turn = await review(protocol, answer_with(decision="approve"))
+    assert len(posts(requests_mock)) == 1
+    assert turn["next_step"] == ANSWER_SENT
+
+
+async def test_the_guard_and_the_wait_share_one_deadline(skyportal_home, protocol, requests_mock):
+    chat_with(requests_mock)
+    listed = {"status": "awaiting_approval", "pending_approvals": [COMMAND]}
+    first_read_after_the_answer = []
+
+    def status(request, context):
+        if not posts(requests_mock):
+            return listed
+        first_read_after_the_answer.append(time.monotonic())
+        if time.monotonic() - first_read_after_the_answer[0] < 0.75:
+            return listed
+        return {"status": "processing"}
+
+    requests_mock.get(f"{CHAT}/status/", json=status)
+    started = time.monotonic()
+    turn = await review(protocol, answer_with(decision="approve"), ask_wait_seconds=1.2, poll_interval=0.05)
+    assert turn["state"] == "working"
+    assert time.monotonic() - started < 1.58
 
 
 async def test_a_card_covering_several_targets_goes_to_the_browser(skyportal_home, protocol, requests_mock):

@@ -31,6 +31,10 @@ ASKABLE_APPROVALS = ("bash_command", "plan", "scope", "")
 NO_FORMS = "This client can't show forms. The person approves or rejects at browser_url."
 NOT_PENDING = "This approval is no longer pending."
 REJECTED = "The person rejected this approval, so SARA did not go ahead with it."
+ANSWER_SENT = (
+    "The person's answer was sent, but SARA has not picked it up yet. "
+    "Tell the person, and call chat_status later; don't show the form again."
+)
 SEVERAL_TARGETS = "This approval covers several targets. The person approves or rejects at browser_url."
 BROWSER_ONLY = "This kind of approval is answered at browser_url."
 FORM_CLOSED = (
@@ -104,7 +108,7 @@ def find_pending(api: "Skyportal", chat_id: int, approval_id: str) -> PendingApp
 def wait_until_closed(
     state: AppState, api: "Skyportal", chat_id: int, still_open: Callable[[ChatStatus], bool]
 ) -> ChatTurn:
-    """After the person's answer, wait for the chat to stop listing it, then for SARA's turn.
+    """After the person's answer, wait for the chat to stop listing it, then for SARA's turn, within ask_wait_seconds.
 
     A status read just after the answer can still list it, and waiting on that would answer it a second time.
     """
@@ -112,9 +116,9 @@ def wait_until_closed(
     while True:
         status = api.chat.get_status(chat_id)
         if not still_open(status):
-            return wait_for_turn(state, api, chat_id)
+            return wait_for_turn(state, api, chat_id, deadline - time.monotonic())
         if time.monotonic() >= deadline:
-            return read_turn(state, api, chat_id, status)
+            return read_turn(state, api, chat_id, status).model_copy(update={"next_step": ANSWER_SENT})
         time.sleep(state.settings.poll_interval)
 
 

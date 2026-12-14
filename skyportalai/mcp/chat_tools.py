@@ -38,12 +38,11 @@ def held_turn(state: AppState, api: "Skyportal", chat_id: int, status: ChatStatu
     return turn.model_copy(update={"next_step": f"{NOT_SENT} {turn.next_step}"})
 
 
-def wait_for_turn(state: AppState, api: "Skyportal", chat_id: int) -> ChatTurn:
-    """Wait a bounded time for SARA's turn to settle, then read it. Blocks: run it in a thread."""
+def wait_for_turn(state: AppState, api: "Skyportal", chat_id: int, timeout: float | None = None) -> ChatTurn:
+    """Wait a bounded time (ask_wait_seconds unless `timeout`) for SARA's turn to settle, then read it. Blocks: run it in a thread."""
+    seconds = state.settings.ask_wait_seconds if timeout is None else max(timeout, 0.0)
     try:
-        status = api.chat.wait(
-            chat_id, poll_interval=state.settings.poll_interval, timeout=state.settings.ask_wait_seconds
-        )
+        status = api.chat.wait(chat_id, poll_interval=state.settings.poll_interval, timeout=seconds)
     except WaitTimeoutError:
         status = api.chat.get_status(chat_id)
     return read_turn(state, api, chat_id, status)
