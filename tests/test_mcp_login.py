@@ -217,6 +217,15 @@ def test_flow_reuses_the_code_until_it_expires(skyportal_home):
 
 LINK = "https://api.test/cli/authorize/"
 LOCAL_LINK = "http://127.0.0.1:8935/cli/authorize/?code=X"
+SHELL_LINKS = [
+    "https://app.skyportal.ai/$(calc)",
+    'https://app.skyportal.ai/"x',
+    "https://app.skyportal.ai/a b",
+    "https://app.skyportal.ai/`id`",
+    "https://app.skyportal.ai/a;b",
+    "http://evil.example\\@127.0.0.1/",
+    "http://evil.example@127.0.0.1/",
+]
 REFUSED_LINKS = ["file:///etc/passwd", "javascript:alert(1)", "http://example.com/x"]
 
 
@@ -367,6 +376,21 @@ def test_only_web_links_are_opened(monkeypatch, opener, platform):
     assert opener.launched == []
     assert open_in_browser(LOCAL_LINK) is True
     assert open_in_browser(LINK) is True
+
+
+@pytest.mark.parametrize("platform", ["win32", "wsl", "linux"])
+def test_a_link_with_shell_syntax_is_never_handed_to_an_opener(monkeypatch, opener, platform):
+    started = []
+    monkeypatch.setattr(login_module.os, "startfile", started.append, raising=False)
+    if platform == "wsl":
+        on(monkeypatch, "linux", which={"wslview": "/usr/bin/wslview"}, WSL_DISTRO_NAME="Ubuntu")
+    else:
+        on(monkeypatch, platform, DISPLAY=":0")
+    for link in SHELL_LINKS:
+        assert open_in_browser(link) is False
+    assert started == [] and opener.launched == []
+    assert open_in_browser("https://app.skyportal.ai/cli/authorize/?code=6H2W-S9MK") is True
+    assert open_in_browser("http://127.0.0.1:8935/cli/authorize/?code=6H2W-S9MK") is True
 
 
 async def test_whoami_reports_roles(skyportal_home, protocol, requests_mock):

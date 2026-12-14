@@ -2,6 +2,7 @@
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -27,8 +28,16 @@ from .settings import ServerSettings
 OPENER_CHECK_SECONDS = 2.0
 
 
+_PLAIN_URL = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]&=+%]+")
+
+
 def _may_open(url: str) -> bool:
-    """Only a link a browser should open: https, or http on a loopback host."""
+    """Only a link a browser should open: plain URL text, https or http on a loopback host.
+
+    Some openers pass the link to a shell, so a quote, `$`, backtick or space must never reach one.
+    """
+    if not _PLAIN_URL.fullmatch(url):
+        return False
     try:
         scheme = urlsplit(url).scheme
         return scheme == "https" or (scheme == "http" and describe_base_url(url)[1])
