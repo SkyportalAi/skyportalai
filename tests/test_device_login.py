@@ -368,3 +368,37 @@ def test_the_shell_token_command_still_pastes(monkeypatch, tmp_path):
     assert client.paste_page_opened == 1
     assert client.saved == ["sk_pasted"]
     assert client.opened == []
+
+
+def test_poll_device_login_is_none_while_pending():
+    client = SkyportalClient("https://app.skyportal.ai")
+
+    with patch("skyportalai.shell.portal.urlopen", return_value=FakeResponse({"status": "pending"})) as call:
+        assert client.poll_device_login(DeviceLogin(**STARTED)) is None
+
+    request = call.call_args[0][0]
+    assert request.full_url == "https://app.skyportal.ai/api/v1/cli/login/poll/"
+    assert json.loads(request.data) == {"device_code": "device-secret"}
+
+
+def test_poll_device_login_returns_the_approved_key():
+    client = SkyportalClient("https://app.skyportal.ai")
+    approved = FakeResponse({"status": "approved", "key": "sk_new"})
+
+    with patch("skyportalai.shell.portal.urlopen", return_value=approved):
+        assert client.poll_device_login(DeviceLogin(**STARTED)) == "sk_new"
+
+
+def test_poll_device_login_treats_a_502_as_pending():
+    client = SkyportalClient("https://app.skyportal.ai")
+
+    with patch("skyportalai.shell.portal.urlopen", side_effect=_http_error(502)):
+        assert client.poll_device_login(DeviceLogin(**STARTED)) is None
+
+
+def test_poll_device_login_raises_when_denied():
+    client = SkyportalClient("https://app.skyportal.ai")
+
+    with patch("skyportalai.shell.portal.urlopen", return_value=FakeResponse({"status": "denied"})):
+        with pytest.raises(PortalError, match="denied"):
+            client.poll_device_login(DeviceLogin(**STARTED))

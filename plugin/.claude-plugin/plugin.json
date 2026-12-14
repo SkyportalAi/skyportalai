@@ -1,0 +1,14 @@
+{
+  "name": "skyportalai",
+  "version": "0.5.0",
+  "description": "Ask SARA, the skyportalai agent, from Claude Code. SARA works on your GPU servers and Kubernetes clusters: it reads their state, answers your questions and runs the commands you approve.",
+  "author": {"name": "Skyportal", "url": "https://skyportal.ai"},
+  "homepage": "https://skyportal.ai",
+  "repository": "https://github.com/SkyportalAi/skyportalai",
+  "license": "MIT",
+  "keywords": ["gpu", "kubernetes", "infrastructure", "mcp"],
+  "userConfig": {
+    "api_key": {"type": "string", "title": "skyportalai API key", "description": "Optional. Leave empty to sign in with /skyportalai:setup.", "sensitive": true, "required": false},
+    "base_url": {"type": "string", "title": "skyportalai URL", "description": "Optional. Only to test against another skyportalai deployment.", "required": false}
+  }
+}

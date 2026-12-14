@@ -1,17 +1,29 @@
 """Interactive shell, portal client, and configuration for the CLI."""
 
-from .animation import show_startup_animation
-from .config import ConfigManager, PortalConfig, SkyportalConfig
-from .interactive import InteractiveShell
-from .portal import CredentialStore, PortalError, SkyportalClient
+from importlib import import_module
+from typing import Any
 
-__all__ = [
-    "ConfigManager",
-    "CredentialStore",
-    "InteractiveShell",
-    "PortalConfig",
-    "PortalError",
-    "SkyportalClient",
-    "SkyportalConfig",
-    "show_startup_animation",
-]
+_EXPORTS = {
+    "ConfigManager": "config",
+    "CredentialStore": "portal",
+    "InteractiveShell": "interactive",
+    "PortalConfig": "config",
+    "PortalError": "portal",
+    "SkyportalClient": "portal",
+    "SkyportalConfig": "config",
+    "show_startup_animation": "animation",
+}
+
+__all__ = sorted(_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    module = _EXPORTS.get(name)
+    if module is None:
+        try:
+            return import_module(f"{__name__}.{name}")
+        except ModuleNotFoundError as error:
+            if error.name != f"{__name__}.{name}":
+                raise
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+    return getattr(import_module(f"{__name__}.{module}"), name)

@@ -7,6 +7,13 @@ All notable changes to this project are documented here. This project follows
 
 ### Added
 
+- **MCP server and Claude Code plugin.** `pip install "skyportalai[mcp]"` adds
+  `skyportalai-mcp`, a stdio MCP server that lets an MCP client sign in, list the
+  servers you can use, ask SARA and connect a Kubernetes context. Approvals,
+  answers to SARA's questions and sending a kubeconfig are decided by the person
+  in forms the server shows; no tool takes those decisions from the model. The
+  `plugin/` folder is a Claude Code plugin that runs it. `Skyportal(...,
+  user_agent=...)` and `SkyportalClient(..., user_agent=...)` set the User-Agent.
 - **Always allow on scope approvals, and the shell says what it added.** The
   shell's `a` now also answers a scope approval that offers it
   (skyportal-website#3750), not only a bash one, with the server's label ("Always

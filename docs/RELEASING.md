@@ -55,6 +55,11 @@ the project is created on the first successful upload.
    # then edit skyportalai/_version.py to match
    ```
 
+   Bump the `version` in `plugin/.claude-plugin/plugin.json` and the pin in
+   `plugin/.mcp.json` (`skyportalai[mcp]==<new-version>`) too.
+   `tests/test_plugin_files.py` checks that the two match and that neither falls
+   behind the package.
+
 2. Verify locally:
 
    ```bash

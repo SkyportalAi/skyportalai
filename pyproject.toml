@@ -7,7 +7,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11,<4.0"
-keywords = ["skyportal", "sdk", "cli", "agent", "mlops", "observability"]
+keywords = ["skyportal", "sdk", "cli", "agent", "mlops", "observability", "mcp"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -42,10 +42,12 @@ cli = [
     "pyyaml>=6.0,<7.0",
 ]
 agent = ["wandb>=0.30.0,<1.0", "pyyaml>=6.0,<7.0"]
+mcp = ["mcp>=2.3.0,<3.0", "pyyaml>=6.0,<7.0"]
 
 [project.scripts]
 skyportalai = "skyportalai.cli:main"
 skyportalai-agent = "skyportalai.agent.__main__:main"
+skyportalai-mcp = "skyportalai.mcp.__main__:main"
 
 [project.urls]
 Homepage = "https://skyportal.ai"
