@@ -62,15 +62,24 @@ class SkyportalSession:
         return f"{self.base_url}/agent/"
 
 
-def refusal_message(error: APIError) -> str | None:
-    """What the backend said when it refused a request (a 4xx with an `error` text), without URL userinfo."""
+def refusal_text(error: APIError) -> str | None:
+    """Everything the backend said when it refused a request (a 4xx with an `error` text), without URL userinfo."""
     body = error.body
     if error.status_code is None or not 400 <= error.status_code < 500 or not isinstance(body, dict):
         return None
     text = body.get("error")
     if not isinstance(text, str) or not text.strip():
         return None
-    return "skyportalai refused the request: " + _USERINFO.sub(r"\1", text.strip())[:REFUSAL_LIMIT]
+    return _USERINFO.sub(r"\1", text.strip())
+
+
+def refusal_line(text: str) -> str:
+    return "skyportalai refused the request: " + text[:REFUSAL_LIMIT]
+
+
+def refusal_message(error: APIError) -> str | None:
+    text = refusal_text(error)
+    return None if text is None else refusal_line(text)
 
 
 def _has_credential() -> bool:

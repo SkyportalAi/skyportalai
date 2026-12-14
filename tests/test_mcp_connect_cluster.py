@@ -306,6 +306,28 @@ async def test_a_refusal_that_echoes_the_credentials_is_not_passed_on(
     assert TOKEN not in result.model_dump_json()
 
 
+LONG_TOKEN = "".join(chr(97 + (i * 7 + i // 26) % 26) for i in range(900))
+
+
+@pytest.mark.parametrize(
+    "echoed",
+    [
+        pytest.param(lambda token: f"Invalid token {token}.", id="whole"),
+        pytest.param(lambda token: "x" * 490 + token, id="straddles-the-cut"),
+        pytest.param(lambda token: f"Bad credential near {token[400:416]} here", id="a-16-character-piece"),
+    ],
+)
+async def test_a_long_token_echoed_anywhere_in_a_refusal_is_not_passed_on(
+    skyportal_home, protocol, monkeypatch, requests_mock, echoed
+):
+    write_kubeconfig(skyportal_home, monkeypatch, user={"token": LONG_TOKEN})
+    requests_mock.post(URL, json={"error": echoed(LONG_TOKEN)}, status_code=400)
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
+                        answer=answer_with(name="x", environment="Dev"))
+    assert structured(result)["message"] == "skyportalai refused the cluster (HTTP 400)."
+    assert LONG_TOKEN[400:416] not in result.model_dump_json()
+
+
 async def test_a_refusal_without_text_names_the_status(skyportal_home, protocol, monkeypatch, requests_mock):
     write_kubeconfig(skyportal_home, monkeypatch)
     requests_mock.post(URL, json={"detail": "nope"}, status_code=422)

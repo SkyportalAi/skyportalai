@@ -20,7 +20,7 @@ from .._exceptions import APIError
 from .kubeconfig import ClusterContext, EntryMissing, KubeconfigRefused, extract_context, kubeconfig_paths, shown
 from .person import NotAsked, can_ask
 from .server import app_state
-from .session import refusal_message, skyportal_errors
+from .session import refusal_line, refusal_text, skyportal_errors
 
 Environment = Literal["Production", "Staging", "Dev", "Custom"]
 
@@ -60,6 +60,7 @@ class ClusterConnection(BaseModel):
 
 
 MIN_SECRET = 4
+PIECE = 16
 
 
 def _strings(value: Any) -> list[str]:
@@ -69,15 +70,24 @@ def _strings(value: Any) -> list[str]:
     return [text for item in items for text in _strings(item)]
 
 
+def _echoes(text: str, secret: str) -> bool:
+    """Whether the text carries the secret, or for a long one, any 16-character piece of it."""
+    if len(secret) < PIECE:
+        return secret in text
+    return any(secret[i : i + PIECE] in text for i in range(len(secret) - PIECE + 1))
+
+
 def _refusal(error: APIError, sent: ClusterContext) -> ClusterConnection:
     """The backend's text, unless it repeats something from the credentials that were sent."""
     plain = f"skyportalai refused the cluster (HTTP {error.status_code})."
-    text = refusal_message(error)
+    text = refusal_text(error)
     if text is None:
         return ClusterConnection(status="refused", message=plain)
     users = yaml.safe_load(sent.kubeconfig).get("users") or []
     secrets = [s for entry in users for s in _strings(entry.get("user")) if len(s) >= MIN_SECRET]
-    return ClusterConnection(status="refused", message=plain if any(s in text for s in secrets) else text)
+    return ClusterConnection(
+        status="refused", message=plain if any(_echoes(text, s) for s in secrets) else refusal_line(text)
+    )
 
 
 def _read(context: str | None) -> ClusterContext:
