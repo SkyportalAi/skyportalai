@@ -34,7 +34,10 @@ async def test_chat_status_never_writes(skyportal_home, protocol, requests_mock)
     assert turn["state"] == "needs_approval"
     assert turn["approvals"][0] == {"approval_id": "a1", "type": "bash_command", "summary": "systemctl restart vllm"}
     assert turn["messages"] == ["m1"]
-    assert "review_approval" in turn["next_step"]
+    assert turn["next_step"] == (
+        "Call review_approval with this chat_id and each approval_id. "
+        "The person decides in a form; never approve or reject for them."
+    )
     assert turn["chat_id"] == 5 and turn["browser_url"] == f"{BASE}/agent/"
 
 
@@ -60,7 +63,10 @@ async def test_chat_status_offers_a_form_for_a_delete_confirmation(skyportal_hom
     chat_with(requests_mock, "awaiting_input", [message(40), marked])
     turn = await status_of(protocol)
     assert (turn["state"], turn["question_sequence"]) == ("needs_reply", 41)
-    assert "answer_question" in turn["next_step"]
+    assert turn["next_step"] == (
+        "Call answer_question with this chat_id and question_sequence. "
+        "The person types the answer in a form; never answer for them."
+    )
 
 
 async def test_chat_status_sends_secrets_to_the_browser(skyportal_home, protocol, requests_mock):

@@ -18,10 +18,12 @@ ANSWERED = (
 )
 WORKING = "SARA is still working. Tell the person, and call chat_status when they ask for an update."
 NEEDS_APPROVAL = (
-    "Call review_approval for each approval. The person decides in a form; never approve or reject for them."
+    "Call review_approval with this chat_id and each approval_id. "
+    "The person decides in a form; never approve or reject for them."
 )
 NEEDS_REPLY = (
-    "Call answer_question with this question_sequence. The person types the answer in a form; never answer for them."
+    "Call answer_question with this chat_id and question_sequence. "
+    "The person types the answer in a form; never answer for them."
 )
 
 
