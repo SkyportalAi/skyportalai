@@ -28,6 +28,16 @@ async def test_ask_starts_a_scoped_chat(skyportal_home, protocol, requests_mock)
     assert turn["chat_id"] == 5 and turn["browser_url"] == f"{BASE}/agent/"
 
 
+async def test_ask_passes_on_why_the_backend_refused_the_servers(skyportal_home, protocol, requests_mock):
+    save_credential("sk_saved")
+    requests_mock.post(f"{CHATS}/", json={"error": "You do not have access to this server"}, status_code=400)
+    result = await call(make_server(), "ask", {"question": "Hi", "server_ids": [99]}, protocol=protocol)
+    assert result.is_error
+    assert result.content[0].text.endswith(
+        "skyportalai refused the request: You do not have access to this server"
+    )
+
+
 async def test_ask_without_server_ids_leaves_the_scope_out(skyportal_home, protocol, requests_mock):
     save_credential("sk_saved")
     requests_mock.post(f"{CHATS}/", json={"chat_id": 5, "status": "processing"}, status_code=202)

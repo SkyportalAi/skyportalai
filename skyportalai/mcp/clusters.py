@@ -1,8 +1,9 @@
 """The `connect_kubernetes_cluster` tool: the person confirms a form, then one kubeconfig context is sent."""
 
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 import anyio
+import yaml
 from mcp.server.mcpserver import (
     AcceptedElicitation,
     CancelledElicitation,
@@ -15,10 +16,11 @@ from mcp.server.mcpserver import (
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, create_model
 
+from .._exceptions import APIError
 from .kubeconfig import ClusterContext, EntryMissing, KubeconfigRefused, extract_context, kubeconfig_paths, shown
 from .person import NotAsked, can_ask
 from .server import app_state
-from .session import skyportal_errors
+from .session import refusal_message, skyportal_errors
 
 Environment = Literal["Production", "Staging", "Dev", "Custom"]
 
@@ -55,6 +57,27 @@ class ClusterConnection(BaseModel):
     environment: str | None = None
     connection_verified: bool | None = None
     message: str
+
+
+MIN_SECRET = 4
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [text for item in items for text in _strings(item)]
+
+
+def _refusal(error: APIError, sent: ClusterContext) -> ClusterConnection:
+    """The backend's text, unless it repeats something from the credentials that were sent."""
+    plain = f"skyportalai refused the cluster (HTTP {error.status_code})."
+    text = refusal_message(error)
+    if text is None:
+        return ClusterConnection(status="refused", message=plain)
+    users = yaml.safe_load(sent.kubeconfig).get("users") or []
+    secrets = [s for entry in users for s in _strings(entry.get("user")) if len(s) >= MIN_SECRET]
+    return ClusterConnection(status="refused", message=plain if any(s in text for s in secrets) else text)
 
 
 def _read(context: str | None, allow_loopback: bool) -> ClusterContext:
@@ -104,7 +127,12 @@ async def connect_kubernetes_cluster(
     def send(found: ClusterContext, form: BaseModel) -> ClusterConnection:
         chosen = (form.name or "").strip() or name or found.context
         with state.session.api() as api:
-            cluster = api.kubernetes.connect(chosen, found.kubeconfig, environment=form.environment)
+            try:
+                cluster = api.kubernetes.connect(chosen, found.kubeconfig, environment=form.environment)
+            except APIError as error:
+                if error.status_code is None or not 400 <= error.status_code < 500:
+                    raise
+                return _refusal(error, found)
         return ClusterConnection(
             status="connected",
             cluster_id=cluster.id,

@@ -271,3 +271,50 @@ async def test_no_kubeconfig_is_refused(skyportal_home, protocol, monkeypatch, r
     result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
                         answer=answer_with(name="x", environment="Custom"))
     assert structured(result)["status"] == "refused" and "No kubeconfig found" in structured(result)["message"]
+
+
+PRIVATE = "Cluster server URL '{server}' points at a private or internal address and cannot be used."
+
+
+async def test_the_backends_refusal_reaches_the_model(skyportal_home, protocol, monkeypatch, requests_mock):
+    server = "https://admin:hunter2@k8s.example.com:6443"
+    write_kubeconfig(skyportal_home, monkeypatch, server=server)
+    requests_mock.post(URL, json={"success": False, "error": PRIVATE.format(server=server)}, status_code=400)
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
+                        answer=answer_with(name="x", environment="Dev"))
+    assert structured(result)["status"] == "refused"
+    assert structured(result)["message"] == (
+        "skyportalai refused the request: " + PRIVATE.format(server="https://k8s.example.com:6443")
+    )
+    assert "hunter2" not in result.model_dump_json() and "admin:" not in result.model_dump_json()
+
+
+async def test_a_refusal_that_echoes_the_credentials_is_not_passed_on(
+    skyportal_home, protocol, monkeypatch, requests_mock
+):
+    write_kubeconfig(skyportal_home, monkeypatch)
+    requests_mock.post(URL, json={"error": f"Invalid token {TOKEN} for this cluster."}, status_code=400)
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
+                        answer=answer_with(name="x", environment="Dev"))
+    assert structured(result)["status"] == "refused"
+    assert structured(result)["message"] == "skyportalai refused the cluster (HTTP 400)."
+    assert TOKEN not in result.model_dump_json()
+
+
+async def test_a_refusal_without_text_names_the_status(skyportal_home, protocol, monkeypatch, requests_mock):
+    write_kubeconfig(skyportal_home, monkeypatch)
+    requests_mock.post(URL, json={"detail": "nope"}, status_code=422)
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
+                        answer=answer_with(name="x", environment="Dev"))
+    assert structured(result) == {
+        "status": "refused", "message": "skyportalai refused the cluster (HTTP 422).",
+        "cluster_id": None, "name": None, "environment": None, "connection_verified": None,
+    }
+
+
+async def test_a_server_error_is_still_a_tool_error(skyportal_home, protocol, monkeypatch, requests_mock):
+    write_kubeconfig(skyportal_home, monkeypatch)
+    requests_mock.post(URL, json={"error": "boom"}, status_code=500)
+    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol,
+                        answer=answer_with(name="x", environment="Dev"))
+    assert result.is_error

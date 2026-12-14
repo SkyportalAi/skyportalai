@@ -1,5 +1,6 @@
 """The skyportalai deployment the server talks to, with the credential read again on every call."""
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -7,7 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import _env
 from .._client import DEFAULT_BASE_URL, Skyportal, describe_base_url, normalize_base_url
-from .._exceptions import APIConnectionError, AuthenticationError, SkyportalError
+from .._exceptions import APIConnectionError, APIError, AuthenticationError, SkyportalError
 from ..shell.portal import CredentialStore, PortalError, SkyportalClient
 from .settings import MCP_USER_AGENT
 
@@ -19,6 +20,8 @@ KEY_REJECTED = (
 ACCESS_TOKEN_REJECTED = (
     "The access token in SKYPORTALAI_ACCESS_TOKEN was rejected. Replace it, or unset it to sign in with the browser."
 )
+REFUSAL_LIMIT = 500
+_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
 # In the order the client reads them.
 ENV_CREDENTIALS = {"SKYPORTALAI_ACCESS_TOKEN": ACCESS_TOKEN_REJECTED, "SKYPORTALAI_API_KEY": KEY_REJECTED}
 
@@ -62,6 +65,17 @@ class SkyportalSession:
         return describe_base_url(self.base_url)[1]
 
 
+def refusal_message(error: APIError) -> str | None:
+    """What the backend said when it refused a request (a 4xx with an `error` text), without URL userinfo."""
+    body = error.body
+    if error.status_code is None or not 400 <= error.status_code < 500 or not isinstance(body, dict):
+        return None
+    text = body.get("error")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return "skyportalai refused the request: " + _USERINFO.sub(r"\1", text.strip())[:REFUSAL_LIMIT]
+
+
 def _has_credential() -> bool:
     """Whether any credential is set or saved, even one that is no good here."""
     if SkyportalClient._env_access_token():
@@ -82,5 +96,7 @@ def skyportal_errors(session: SkyportalSession) -> Iterator[None]:
         raise ToolError("skyportalai rejected the saved credential. Call the login tool to sign in again.") from error
     except APIConnectionError as error:
         raise ToolError(f"Can't reach skyportalai at {session.base_url}.") from error
+    except APIError as error:
+        raise ToolError(refusal_message(error) or str(error)) from error
     except (SkyportalError, PortalError) as error:
         raise ToolError(str(error)) from error

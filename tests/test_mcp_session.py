@@ -115,6 +115,49 @@ def test_sdk_failures_reach_the_model_as_tool_errors(error, message):
     assert str(raised.value) == message
 
 
+def refusal_text(error):
+    with pytest.raises(ToolError) as raised:
+        with skyportal_errors(SkyportalSession(BASE)):
+            raise error
+    return str(raised.value)
+
+
+def refused(status, body):
+    return APIError(f"API request failed with status {status}.", status_code=status, body=body)
+
+
+def test_a_4xx_refusal_reaches_the_model_with_the_backends_text():
+    error = refused(400, {"success": False, "error": "  You do not have access to this server  "})
+    assert refusal_text(error) == "skyportalai refused the request: You do not have access to this server"
+
+
+def test_a_refusal_never_shows_the_userinfo_of_a_url():
+    error = refused(400, {"error": "Cluster server URL 'https://admin:hunter2@k8s.example.com:6443' is private."})
+    text = refusal_text(error)
+    assert text == "skyportalai refused the request: Cluster server URL 'https://k8s.example.com:6443' is private."
+    assert "hunter2" not in text and "admin:" not in text
+
+
+def test_a_refusal_is_cut_to_500_characters():
+    text = refusal_text(refused(422, {"error": "x" * 900}))
+    assert text == "skyportalai refused the request: " + "x" * 500
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        refused(500, {"error": "boom"}),
+        refused(400, "<html>Bad Request</html>"),
+        refused(400, ["error"]),
+        refused(400, {"detail": "x"}),
+        refused(400, {"error": ""}),
+        refused(400, {"error": 7}),
+    ],
+)
+def test_other_failures_keep_the_generic_text(error):
+    assert refusal_text(error) == str(error)
+
+
 @pytest.mark.anyio
 async def test_every_connection_gets_the_one_server_state(protocol):
     server = make_server(max_messages=3)
