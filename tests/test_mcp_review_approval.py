@@ -192,6 +192,38 @@ async def test_an_unknown_kind_of_approval_goes_to_the_browser(skyportal_home, p
     assert turn["next_step"] == "This kind of approval is answered at browser_url."
 
 
+async def test_markdown_bold_is_dropped_from_sara_s_prose_but_not_from_the_command(
+    skyportal_home, protocol, requests_mock
+):
+    command = COMMAND | {
+        "command": 'echo "**x**"',
+        "approval_context": {"host": "gpu-a", "why": ["It runs as **root**", "It uses 2**10 and 3**4 bytes"]},
+    }
+    chat_with(requests_mock, approvals=(command,))
+    answer = answer_with(decision="approve")
+    await review(protocol, answer)
+    lines = answer.asked[0].message.splitlines()
+    assert 'Command: echo "**x**"' in lines
+    assert "Why: It runs as root" in lines
+    assert "Why: It uses 2**10 and 3**4 bytes" in lines
+
+
+async def test_markdown_bold_is_dropped_from_a_plan(skyportal_home, protocol, requests_mock):
+    plan = {"approval_id": "a1", "type": "plan", "reason": "**Rotate** the logs"}
+    chat_with(requests_mock, approvals=(plan,))
+    answer = answer_with(decision="approve")
+    await review(protocol, answer)
+    assert "Plan: Rotate the logs" in answer.asked[0].message
+
+
+async def test_markdown_bold_is_dropped_from_an_access_label(skyportal_home, protocol, requests_mock):
+    scope = SCOPE | {"scope": SCOPE["scope"] | {"label": "**kubectl** on team-k8s", "namespace": "ml"}}
+    chat_with(requests_mock, approvals=(scope,))
+    answer = answer_with(decision="approve")
+    await review(protocol, answer)
+    assert "Access: kubectl on team-k8s" in answer.asked[0].message
+
+
 async def test_a_plan_is_asked_with_its_reason(skyportal_home, protocol, requests_mock):
     chat_with(requests_mock, approvals=({"approval_id": "a1", "type": "plan", "reason": "Rotate the logs"},))
     answer = answer_with(decision="approve")

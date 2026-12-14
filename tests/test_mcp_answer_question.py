@@ -90,6 +90,17 @@ async def test_the_question_shown_is_sara_s_own_words(skyportal_home, protocol, 
     assert list(answer.asked[0].requested_schema["properties"]) == ["answer"]
 
 
+async def test_markdown_bold_is_dropped_from_the_question(skyportal_home, protocol, requests_mock):
+    chat_with(
+        requests_mock,
+        stream(question(metadata=PLAIN_STEP, text="**Hostname** of the new server? Not 2**10.")),
+        [{"status": "idle"}],
+    )
+    answer = answer_with(answer="gpu-box-4")
+    await answer_the_question(protocol, answer)
+    assert answer.asked[0].message.startswith("SARA asks: Hostname of the new server? Not 2**10.\n")
+
+
 async def test_a_host_form_question_that_is_not_secret_uses_the_form(skyportal_home, protocol, requests_mock):
     chat_with(requests_mock, stream(question(metadata=PLAIN_STEP, text="Which hostname?")), [{"status": "idle"}])
     await answer_the_question(protocol, answer_with(answer="gpu-box-4"))

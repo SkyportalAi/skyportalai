@@ -1,5 +1,6 @@
 """The tools that hand a decision to the person: a form the client shows, never an input the model fills."""
 
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -79,17 +80,25 @@ def field(label: str, value: object) -> str:
     return "\n".join([f"{label}: {first}", *(f"  {line}" for line in rest)])
 
 
+_BOLD = re.compile(r"(?<!\w)\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\w)")
+
+
+def plain(text: str) -> str:
+    """SARA's prose without markdown bold, which a form shows as literal asterisks."""
+    return _BOLD.sub(r"\1", text)
+
+
 def approval_question(chat_id: int, approval: PendingApproval) -> str:
     if approval.type == "plan":
-        what = field("Plan", approval.reason or approval.command)
+        what = field("Plan", plain(approval.reason or approval.command))
     elif approval.type == "scope":
-        what = field("Access", approval.scope.get("label") or approval.reason)
+        what = field("Access", plain(approval.scope.get("label") or approval.reason))
     else:
         what = field("Command", approval.command)
     lines = [f"SARA asks for your approval in chat {chat_id}.", what]
     if approval.host:
         lines.append(field("Host", approval.host))
-    lines.extend(field("Why", why) for why in approval.why or ((approval.reason,) if approval.reason else ()))
+    lines.extend(field("Why", plain(why)) for why in approval.why or ((approval.reason,) if approval.reason else ()))
     lines.append("Choose approve or reject. Your choice goes to skyportalai with your account.")
     return "\n".join(lines)
 
@@ -241,7 +250,7 @@ async def ask_for_reply(ctx: Context, chat_id: int, question_sequence: int) -> E
         question = await anyio.to_thread.run_sync(look)
     if question is None:
         return NotAsked(QUESTION_CLOSED)
-    return Elicit(f"SARA asks: {question.content}\n\nYour answer goes to skyportalai, not to the AI assistant.", ReplyForm)
+    return Elicit(f"SARA asks: {plain(question.content)}\n\nYour answer goes to skyportalai, not to the AI assistant.", ReplyForm)
 
 
 async def answer_question(
