@@ -215,24 +215,158 @@ def test_flow_reuses_the_code_until_it_expires(skyportal_home):
     assert len(opened) == 2
 
 
-def test_open_in_browser_keeps_the_mcp_stream_clean(monkeypatch):  # Review Focus 4
-    launched = []
-    monkeypatch.setattr(login_module.sys, "platform", "linux")
-    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: launched.append((args, kwargs)))
-    assert open_in_browser("https://api.test/cli/authorize/") is True
-    (args, kwargs), = launched
-    assert args == (["xdg-open", "https://api.test/cli/authorize/"],)
+LINK = "https://api.test/cli/authorize/"
+LOCAL_LINK = "http://127.0.0.1:8935/cli/authorize/?code=X"
+REFUSED_LINKS = ["file:///etc/passwd", "javascript:alert(1)", "http://example.com/x"]
+
+
+class FakeOpener:
+    def __init__(self, code=0, timeout=False):
+        self.code, self.timeout, self.launched, self.waited = code, timeout, [], []
+
+    def popen(self, argv, **kwargs):
+        self.launched.append((argv, kwargs))
+        return self
+
+    def wait(self, timeout=None):
+        self.waited.append(timeout)
+        if self.timeout:
+            raise subprocess.TimeoutExpired("opener", timeout)
+        return self.code
+
+
+@pytest.fixture
+def opener(monkeypatch):
+    fake = FakeOpener()
+    monkeypatch.setattr(subprocess, "Popen", fake.popen)
+    monkeypatch.setattr(login_module.platform, "release", lambda: "6.1.0-generic")
+    for name in ("WSL_DISTRO_NAME", "WSL_INTEROP", "DISPLAY", "WAYLAND_DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
+    return fake
+
+
+def on(monkeypatch, platform, *, which=None, **env):
+    monkeypatch.setattr(login_module.sys, "platform", platform)
+    monkeypatch.setattr(login_module.shutil, "which", lambda name: (which or {}).get(name))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_open_in_browser_keeps_the_mcp_stream_clean(monkeypatch, opener):  # Review Focus 4
+    on(monkeypatch, "linux", DISPLAY=":0")
+    assert open_in_browser(LINK) is True
+    (argv, kwargs), = opener.launched
+    assert argv == ["xdg-open", LINK]
     assert kwargs["stdin"] == kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL
     assert kwargs["start_new_session"] is True
 
 
-def test_open_in_browser_reports_a_missing_opener(monkeypatch):
+def test_open_in_browser_reports_a_missing_opener(monkeypatch, opener):
     def missing(*args, **kwargs):
         raise FileNotFoundError("xdg-open")
 
-    monkeypatch.setattr(login_module.sys, "platform", "linux")
+    on(monkeypatch, "linux", DISPLAY=":0")
     monkeypatch.setattr(subprocess, "Popen", missing)
-    assert open_in_browser("https://api.test/") is False
+    assert open_in_browser(LINK) is False
+
+
+def test_an_opener_that_fails_means_no_browser(monkeypatch, opener):
+    on(monkeypatch, "linux", DISPLAY=":0")
+    opener.code = 3
+    assert open_in_browser(LINK) is False
+    assert opener.waited == [login_module.OPENER_CHECK_SECONDS]
+
+
+def test_an_opener_still_running_means_a_browser_is_starting(monkeypatch, opener):
+    on(monkeypatch, "linux", DISPLAY=":0")
+    opener.timeout = True
+    assert open_in_browser(LINK) is True
+
+
+def test_macos_uses_open_and_checks_its_exit(monkeypatch, opener):
+    on(monkeypatch, "darwin")
+    assert open_in_browser(LINK) is True
+    assert opener.launched[0][0] == ["open", LINK]
+    opener.code = 1
+    assert open_in_browser(LINK) is False
+
+
+@pytest.mark.parametrize("display", ["DISPLAY", "WAYLAND_DISPLAY"])
+def test_linux_with_a_display_opens_with_xdg_open(monkeypatch, opener, display):
+    on(monkeypatch, "linux", **{display: ":0"})
+    assert open_in_browser(LINK) is True
+    assert opener.launched[0][0] == ["xdg-open", LINK]
+
+
+def test_linux_without_a_display_runs_nothing(monkeypatch, opener):
+    on(monkeypatch, "linux", DISPLAY="")
+    assert open_in_browser(LINK) is False
+    assert opener.launched == []
+
+
+def test_wsl_without_an_opener_runs_nothing(monkeypatch, opener):
+    on(monkeypatch, "linux", WSL_DISTRO_NAME="Ubuntu", DISPLAY=":0")
+    assert open_in_browser(LINK) is False
+    assert opener.launched == []
+
+
+def test_wsl_with_only_explorer_starts_it_without_waiting(monkeypatch, opener):
+    on(monkeypatch, "linux", which={"explorer.exe": "/mnt/c/Windows/explorer.exe"}, WSL_DISTRO_NAME="Ubuntu")
+    opener.code = 1
+    assert open_in_browser(LINK) is True
+    assert opener.launched[0][0] == ["/mnt/c/Windows/explorer.exe", LINK]
+    assert opener.waited == []
+
+
+def test_wsl_prefers_wslview_and_checks_its_exit(monkeypatch, opener):
+    paths = {"wslview": "/usr/bin/wslview", "explorer.exe": "/mnt/c/Windows/explorer.exe"}
+    on(monkeypatch, "linux", which=paths, WSL_INTEROP="/run/WSL/1_interop", DISPLAY=":0")
+    assert open_in_browser(LINK) is True
+    assert [argv for argv, _ in opener.launched] == [["/usr/bin/wslview", LINK]]
+    assert opener.waited == [login_module.OPENER_CHECK_SECONDS]
+    opener.code = 3
+    assert open_in_browser(LINK) is False
+
+
+def test_wsl_is_found_by_the_kernel_release(monkeypatch, opener):
+    on(monkeypatch, "linux", which={"explorer.exe": "/mnt/c/Windows/explorer.exe"}, DISPLAY=":0")
+    monkeypatch.setattr(login_module.platform, "release", lambda: "5.15.167.4-microsoft-standard-WSL2")
+    assert open_in_browser(LINK) is True
+    assert opener.launched[0][0][0] == "/mnt/c/Windows/explorer.exe"
+
+
+def test_windows_opens_with_startfile(monkeypatch, opener):
+    opened = []
+    monkeypatch.setattr(login_module.os, "startfile", opened.append, raising=False)
+    on(monkeypatch, "win32")
+    assert open_in_browser(LINK) is True
+    assert opened == [LINK]
+    assert opener.launched == []
+
+
+def test_windows_reports_a_failed_startfile(monkeypatch, opener):
+    def fail(url):
+        raise OSError("no handler")
+
+    monkeypatch.setattr(login_module.os, "startfile", fail, raising=False)
+    on(monkeypatch, "win32")
+    assert open_in_browser(LINK) is False
+
+
+@pytest.mark.parametrize("platform", ["win32", "wsl", "linux"])
+def test_only_web_links_are_opened(monkeypatch, opener, platform):
+    started = []
+    monkeypatch.setattr(login_module.os, "startfile", started.append, raising=False)
+    if platform == "wsl":
+        on(monkeypatch, "linux", which={"wslview": "/usr/bin/wslview"}, WSL_DISTRO_NAME="Ubuntu")
+    else:
+        on(monkeypatch, platform, DISPLAY=":0")
+    for link in REFUSED_LINKS:
+        assert open_in_browser(link) is False
+    assert started == []
+    assert opener.launched == []
+    assert open_in_browser(LOCAL_LINK) is True
+    assert open_in_browser(LINK) is True
 
 
 async def test_whoami_reports_roles(skyportal_home, protocol, requests_mock):

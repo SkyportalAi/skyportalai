@@ -1,18 +1,22 @@
 """The `login` and `whoami` tools: sign in through the browser without the key reaching the model."""
 
 import os
+import platform
+import shutil
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable
 from typing import Literal, NamedTuple
+from urllib.parse import urlsplit
 
 import anyio
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel
 
+from .._client import describe_base_url
 from .._exceptions import AuthenticationError
 from ..shell.portal import DeviceLogin, PortalError, SkyportalClient
 from ..types import EffectivePermissions
@@ -20,24 +24,67 @@ from .server import app_state
 from .session import SkyportalSession, skyportal_errors
 from .settings import ServerSettings
 
+OPENER_CHECK_SECONDS = 2.0
 
-def open_in_browser(url: str) -> bool:
-    """Open a link in the default browser without letting the browser write to the MCP stream."""
+
+def _may_open(url: str) -> bool:
+    """Only a link a browser should open: https, or http on a loopback host."""
     try:
-        if sys.platform == "win32":
-            os.startfile(url)
-        else:
-            opener = "open" if sys.platform == "darwin" else "xdg-open"
-            subprocess.Popen(
-                [opener, url],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+        scheme = urlsplit(url).scheme
+        return scheme == "https" or (scheme == "http" and describe_base_url(url)[1])
+    except ValueError:
+        return False
+
+
+def _in_wsl() -> bool:
+    if sys.platform != "linux":
+        return False
+    return bool(os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP")) or (
+        "microsoft" in platform.release().lower()
+    )
+
+
+def _start(argv: list[str], *, wait: bool) -> bool:
+    """Start an opener with its output away from the MCP stream. With wait, True unless it exits with an error."""
+    try:
+        process = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        if not wait:
+            return True
+        try:
+            return process.wait(timeout=OPENER_CHECK_SECONDS) == 0
+        except subprocess.TimeoutExpired:
+            return True
     except OSError:
         return False
-    return True
+
+
+def open_in_browser(url: str) -> bool:
+    """Open a link in the default browser. True only when a browser is opening it."""
+    if not _may_open(url):
+        return False
+    if sys.platform == "win32":
+        try:
+            os.startfile(url)
+        except OSError:
+            return False
+        return True
+    if _in_wsl():
+        wslview = shutil.which("wslview")
+        if wslview:
+            return _start([wslview, url], wait=True)
+        explorer = shutil.which("explorer.exe")
+        return _start([explorer, url], wait=False) if explorer else False
+    if sys.platform == "darwin":
+        return _start(["open", url], wait=True)
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    return _start(["xdg-open", url], wait=True)
 
 
 class Pending(NamedTuple):
