@@ -1,5 +1,7 @@
 """The review_approval tool: the person approves or rejects SARA's command in a form."""
 
+import json
+
 import pytest
 from mcp_helpers import BASE, answer_with, call, cancel, decline, make_server, save_credential, structured
 
@@ -7,6 +9,7 @@ pytestmark = pytest.mark.anyio
 
 CHAT = f"{BASE}/api/v1/agent/chat/5"
 APPROVE_URL = f"{CHAT}/approve/a1/"
+REJECTED = "The person rejected this approval, so SARA did not go ahead with it."
 COMMAND = {
     "approval_id": "a1",
     "type": "bash_command",
@@ -108,9 +111,11 @@ async def test_a_line_break_in_the_reason_or_the_label_stays_inside_its_field(
 
 async def test_person_rejects_with_a_reason(skyportal_home, protocol, requests_mock):
     chat_with(requests_mock)
-    await review(protocol, answer_with(decision="reject", reason="not during training"))
+    turn = await review(protocol, answer_with(decision="reject", reason="not during training"))
     [post] = posts(requests_mock)
     assert post.json() == {"decision": "rejected", "type": "bash_command", "rejection_reason": "not during training"}
+    assert turn["next_step"].startswith(REJECTED + " ")
+    assert "not during training" not in json.dumps(turn)
 
 
 async def test_rejecting_without_a_reason_sends_none(skyportal_home, protocol, requests_mock):
@@ -122,9 +127,16 @@ async def test_rejecting_without_a_reason_sends_none(skyportal_home, protocol, r
 
 async def test_declining_the_form_rejects(skyportal_home, protocol, requests_mock):
     chat_with(requests_mock)
-    await review(protocol, decline())
+    turn = await review(protocol, decline())
     [post] = posts(requests_mock)
     assert post.json() == {"decision": "rejected", "type": "bash_command"}
+    assert turn["next_step"].startswith(REJECTED + " ")
+
+
+async def test_an_approval_is_not_called_a_rejection(skyportal_home, protocol, requests_mock):
+    chat_with(requests_mock)
+    turn = await review(protocol, answer_with(decision="approve"))
+    assert "rejected" not in turn["next_step"]
 
 
 async def test_closing_the_form_sends_nothing(skyportal_home, protocol, requests_mock):
@@ -141,6 +153,7 @@ async def test_a_gone_approval_is_not_asked(skyportal_home, protocol, requests_m
     turn = await review(protocol, answer)
     assert answer.asked == [] and posts(requests_mock) == []
     assert turn["next_step"] == "This approval is no longer pending."
+    assert "rejected" not in turn["next_step"]
 
 
 async def test_an_approval_that_goes_away_while_the_form_is_open_is_not_sent(skyportal_home, protocol, requests_mock):

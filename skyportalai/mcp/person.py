@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 ASKABLE_APPROVALS = ("bash_command", "plan", "scope", "")
 NO_FORMS = "This client can't show forms. The person approves or rejects at browser_url."
 NOT_PENDING = "This approval is no longer pending."
+REJECTED = "The person rejected this approval, so SARA did not go ahead with it."
 SEVERAL_TARGETS = "This approval covers several targets. The person approves or rejects at browser_url."
 BROWSER_ONLY = "This kind of approval is answered at browser_url."
 FORM_CLOSED = (
@@ -154,14 +155,18 @@ def settle(state: AppState, chat_id: int, approval_id: str, answer: ApprovalAnsw
         if approval is None:
             return current_turn(state, api, chat_id, NOT_PENDING)
         approval_type = approval.type or "bash_command"
-        if answer is not None and answer.decision == "approve":
+        approved = answer is not None and answer.decision == "approve"
+        if approved:
             api.chat.approve(chat_id, approval_id, approval_type=approval_type,
                              command=(approval.command or None) if approval_type == "bash_command" else None,
                              namespace=getattr(answer, "namespace", None))
         else:
             api.chat.reject(chat_id, approval_id, approval_type=approval_type,
                             reason=(answer.reason if answer is not None else "") or None)
-        return wait_until_closed(state, api, chat_id, lambda status: is_pending(status, approval_id))
+        turn = wait_until_closed(state, api, chat_id, lambda status: is_pending(status, approval_id))
+        if approved:
+            return turn
+        return turn.model_copy(update={"next_step": f"{REJECTED} {turn.next_step}"})
 
 
 async def review_approval(
