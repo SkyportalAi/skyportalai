@@ -25,7 +25,7 @@ def test_portal_import_leaves_the_cli_unloaded():
 
 
 def test_shell_package_keeps_its_exports():
-    import skyportalai.shell as shell
+    from skyportalai import shell
 
     assert set(shell.__all__) == {
         "ConfigManager",

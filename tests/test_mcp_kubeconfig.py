@@ -243,7 +243,8 @@ def test_names_a_missing_file(tmp_path):
     (tmp_path / "config").write_text(yaml.safe_dump(document))
     with pytest.raises(KubeconfigRefused, match="the certificate-authority file") as refused:
         extract_context([tmp_path / "config"])
-    assert "prod" in str(refused.value) and "certs/" not in str(refused.value)
+    assert "prod" in str(refused.value)
+    assert "ca.crt" not in str(refused.value) and "certs/" not in str(refused.value)
 
 
 def test_skips_an_entry_whose_name_is_not_a_string(tmp_path):

@@ -105,8 +105,9 @@ def test_trailing_slash_matches_the_saved_login(skyportal_home, monkeypatch, req
     ],
 )
 def test_sdk_failures_reach_the_model_as_tool_errors(error, message):
-    with pytest.raises(ToolError) as raised, skyportal_errors(SkyportalSession(BASE)):
-        raise error
+    with pytest.raises(ToolError) as raised:
+        with skyportal_errors(SkyportalSession(BASE)):
+            raise error
     assert str(raised.value) == message
 
 
