@@ -6,6 +6,9 @@ import yaml
 from mcp_helpers import BASE, answer_with, call, cancel, decline, make_server, save_credential, structured
 
 from skyportalai.mcp import clusters
+from skyportalai.mcp.server import build_server
+from skyportalai.mcp.session import SkyportalSession
+from skyportalai.mcp.settings import ServerSettings
 
 pytestmark = pytest.mark.anyio
 
@@ -110,14 +113,16 @@ async def test_an_exec_context_is_refused_without_asking(skyportal_home, protoco
     assert not requests_mock.called
 
 
-async def test_a_loopback_server_is_refused_for_a_remote_skyportalai(
+async def test_a_private_server_is_refused_even_for_a_local_skyportalai(
     skyportal_home, protocol, monkeypatch, requests_mock
 ):
     write_kubeconfig(skyportal_home, monkeypatch, server="https://127.0.0.1:6443")
+    local = build_server(ServerSettings(), session=SkyportalSession("http://127.0.0.1:8935"), open_url=lambda url: True)
     answer = answer_with(name="x", environment="Custom")
-    result = await call(make_server(), "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
+    result = await call(local, "connect_kubernetes_cluster", {}, protocol=protocol, answer=answer)
     assert answer.asked == [] and structured(result)["status"] == "refused"
-    assert "only reachable from this machine" in structured(result)["message"]
+    assert "is a private or internal address" in structured(result)["message"]
+    assert not requests_mock.called
 
 
 async def test_a_malformed_kubeconfig_never_leaks_into_the_result(

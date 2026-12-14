@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import _env
-from .._client import DEFAULT_BASE_URL, Skyportal, describe_base_url, normalize_base_url
+from .._client import DEFAULT_BASE_URL, Skyportal, normalize_base_url
 from .._exceptions import APIConnectionError, APIError, AuthenticationError, SkyportalError
 from ..shell.portal import CredentialStore, PortalError, SkyportalClient
 from .settings import MCP_USER_AGENT
@@ -60,9 +60,6 @@ class SkyportalSession:
 
     def chat_url(self) -> str:
         return f"{self.base_url}/agent/"
-
-    def is_loopback(self) -> bool:
-        return describe_base_url(self.base_url)[1]
 
 
 def refusal_message(error: APIError) -> str | None:

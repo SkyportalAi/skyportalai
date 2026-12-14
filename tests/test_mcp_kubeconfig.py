@@ -89,46 +89,80 @@ def test_refuses_plugins_that_only_run_here(tmp_path, user):
         extract_context([tmp_path / "config"])
 
 
-def test_refuses_loopback_unless_skyportalai_is_local(tmp_path):
-    kubeconfig(tmp_path / "config", server="https://127.0.0.1:6443")
-    with pytest.raises(KubeconfigRefused, match="only reachable from this machine"):
-        extract_context([tmp_path / "config"])
-    assert extract_context([tmp_path / "config"], allow_loopback=True).server == "https://127.0.0.1:6443"
+INTERNAL = "is a private or internal address"
 
-
-LOOPBACK_SERVERS = [
+INTERNAL_SERVERS = [
     "https://localhost:6443",
     "https://kind.localhost:6443",
     "https://[::1]:6443",
-    "127.0.0.1:6443",
-    "localhost:6443",
-    "[::1]:6443",
+    "https://127.0.0.1:6443",
     "https://localhost.:6443",
     "https://0.0.0.0:6443",
     "https://[::]:6443",
-    "0.0.0.0:6443",
     "https://kubernetes.docker.internal:6443",
+    "https://10.0.0.5:6443",
+    "https://192.168.1.10:6443",
+    "https://172.16.0.1:6443",
+    "https://169.254.169.254",
+    "https://100.64.0.1:6443",
+    "https://[fd00::1]:6443",
+    "https://[::ffff:10.0.0.1]:6443",
+    "https://127.1:6443",
+    "https://2130706433:6443",
+    "https://0x7f.1:6443",
+    "https://k8s.local:6443",
+    "https://api.cluster.internal:6443",
+    "https://localhost.localdomain:6443",
+    "https://LOCALHOST:6443",
 ]
 
 
-@pytest.mark.parametrize("server", LOOPBACK_SERVERS)
-def test_refuses_other_loopback_names(tmp_path, server):
+@pytest.mark.parametrize("server", INTERNAL_SERVERS)
+def test_refuses_servers_the_backend_always_refuses(tmp_path, server):
     kubeconfig(tmp_path / "config", server=server)
-    with pytest.raises(KubeconfigRefused, match="only reachable from this machine"):
+    with pytest.raises(KubeconfigRefused, match=INTERNAL):
         extract_context([tmp_path / "config"])
-    assert extract_context([tmp_path / "config"], allow_loopback=True).server == server
 
 
-def test_a_remote_server_without_a_scheme_is_kept(tmp_path):
-    kubeconfig(tmp_path / "config", server="k8s.example.com:6443")
-    assert extract_context([tmp_path / "config"]).server == "k8s.example.com:6443"
+@pytest.mark.parametrize("server", ["http://k8s.example.com:6443", "k8s.example.com:6443", "HTTP://k8s.example.com"])
+def test_refuses_servers_that_are_not_https(tmp_path, server):
+    kubeconfig(tmp_path / "config", server=server)
+    with pytest.raises(KubeconfigRefused, match="doesn't use https://"):
+        extract_context([tmp_path / "config"])
 
 
-def test_the_loopback_refusal_does_not_repeat_the_userinfo(tmp_path):
+def test_refuses_a_cluster_with_a_proxy_url(tmp_path):
+    document = kubeconfig(tmp_path / "config")
+    document["clusters"][0]["cluster"]["proxy-url"] = "http://proxy.example.com:3128"
+    (tmp_path / "config").write_text(yaml.safe_dump(document))
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([tmp_path / "config"])
+    assert str(refused.value) == (
+        "The cluster c-prod sets a proxy-url, which skyportalai doesn't support. "
+        "Point its server at a public API endpoint instead."
+    )
+
+
+@pytest.mark.parametrize(
+    "server", ["https://k8s.example.com:6443", "https://8.8.8.8:6443", "https://[2001:4860:4860::8888]:6443"]
+)
+def test_keeps_public_servers(tmp_path, server):
+    kubeconfig(tmp_path / "config", server=server)
+    assert extract_context([tmp_path / "config"]).server == server
+
+
+def test_the_internal_refusal_does_not_repeat_the_userinfo(tmp_path):
     kubeconfig(tmp_path / "config", server="https://admin:hunter2@127.0.0.1:6443")
     with pytest.raises(KubeconfigRefused) as refused:
         extract_context([tmp_path / "config"])
-    assert str(refused.value).startswith("The API server https://127.0.0.1:6443 is only reachable")
+    assert str(refused.value).startswith("The API server https://127.0.0.1:6443 is a private or internal address")
+    assert "hunter2" not in str(refused.value) and "admin:" not in str(refused.value)
+
+
+def test_the_scheme_refusal_does_not_repeat_the_userinfo(tmp_path):
+    kubeconfig(tmp_path / "config", server="http://admin:hunter2@k8s.example.com:6443")
+    with pytest.raises(KubeconfigRefused) as refused:
+        extract_context([tmp_path / "config"])
     assert "hunter2" not in str(refused.value) and "admin:" not in str(refused.value)
 
 

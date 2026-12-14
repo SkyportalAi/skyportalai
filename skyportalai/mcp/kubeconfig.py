@@ -3,6 +3,7 @@
 import base64
 import ipaddress
 import os
+import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,22 @@ PLUGIN_USER = (
     "or connect the cluster from the skyportalai site."
 )
 NO_CREDENTIALS = "The context {name} has no token or client certificate skyportalai can use."
-LOOPBACK = "The API server {server} is only reachable from this machine. skyportalai connects from the cloud, so it can't reach it."
+PROXY_URL = (
+    "The cluster {cluster} sets a proxy-url, which skyportalai doesn't support. "
+    "Point its server at a public API endpoint instead."
+)
+NOT_HTTPS = "The API server {server} doesn't use https://. skyportalai only connects to https API servers."
+INTERNAL = (
+    "The API server {server} is a private or internal address. "
+    "skyportalai connects from the cloud, so it can't reach it."
+)
+# The ranges skyportal-website refuses on top of what ipaddress calls private, loopback, link-local, reserved or multicast.
+_REFUSED_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in ("100.64.0.0/10", "192.0.0.0/24", "64:ff9b::/96", "2002::/16", "2001::/32", "fec0::/10")
+)
+_INTERNAL_NAMES = ("localhost", "localhost.localdomain")
+_INTERNAL_SUFFIXES = (".local", ".internal", ".localhost")
 
 
 class KubeconfigRefused(Exception):
@@ -112,15 +128,37 @@ def _host(server: str) -> str:
         return server.strip().lower().rstrip(".")
 
 
-def _is_loopback(server: str) -> bool:
-    host = _host(server)
-    if host == "localhost" or host.endswith((".localhost", ".docker.internal")):
-        return True
+def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The IP address a host spells, including the short IPv4 forms (127.1, 2130706433, 0x7f.1) the resolver accepts."""
     try:
-        address = ipaddress.ip_address(host)
+        return ipaddress.ip_address(host)
     except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(host))
+    except (OSError, ValueError):
+        return None
+
+
+def _is_internal(server: str) -> bool:
+    """Whether skyportalai refuses this server without looking the name up."""
+    host = _host(server)
+    if host in _INTERNAL_NAMES or host.endswith(_INTERNAL_SUFFIXES):
+        return True
+    address = _address(host)
+    if address is None:
         return False
-    return address.is_loopback or address.is_unspecified
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_reserved
+        or address.is_unspecified
+        or address.is_multicast
+        or any(address in network for network in _REFUSED_NETWORKS if network.version == address.version)
+    )
 
 
 def _unreadable(field: str, name: str) -> KubeconfigRefused:
@@ -176,9 +214,7 @@ def _lookup(table: dict[str, _Entry], kind: str, name: Any) -> _Entry:
     return table[name]
 
 
-def extract_context(
-    paths: list[Path], context: str | None = None, *, allow_loopback: bool = False
-) -> ClusterContext:
+def extract_context(paths: list[Path], context: str | None = None) -> ClusterContext:
     merged = _merge(paths)
     name = context or merged.current_context
     if not name:
@@ -195,8 +231,12 @@ def extract_context(
     server = cluster_entry.body.get("server")
     if not isinstance(server, str) or not server:
         raise KubeconfigRefused(f"The cluster {context_entry.body.get('cluster')} has no server address.")
-    if not allow_loopback and _is_loopback(server):
-        raise KubeconfigRefused(LOOPBACK.format(server=shown(server)))
+    if "proxy-url" in cluster_entry.body:
+        raise KubeconfigRefused(PROXY_URL.format(cluster=context_entry.body.get("cluster")))
+    if server.split(":", 1)[0].lower() != "https":
+        raise KubeconfigRefused(NOT_HTTPS.format(server=shown(server)))
+    if _is_internal(server):
+        raise KubeconfigRefused(INTERNAL.format(server=shown(server)))
 
     cluster = _inline(cluster_entry, cluster_entry.body, "certificate-authority", name)
     user = _token_from_file(user_entry, user_entry.body, name)

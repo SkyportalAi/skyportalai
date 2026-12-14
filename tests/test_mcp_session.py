@@ -94,11 +94,6 @@ def test_trailing_slash_matches_the_saved_login(skyportal_home, monkeypatch, req
     assert session.chat_url() == f"{BASE}/agent/"
 
 
-def test_loopback_comes_from_the_base_url():
-    assert SkyportalSession("http://localhost:8000").is_loopback()
-    assert not SkyportalSession(BASE).is_loopback()
-
-
 @pytest.mark.parametrize(
     "error, message",
     [

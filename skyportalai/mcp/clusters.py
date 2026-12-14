@@ -80,16 +80,15 @@ def _refusal(error: APIError, sent: ClusterContext) -> ClusterConnection:
     return ClusterConnection(status="refused", message=plain if any(s in text for s in secrets) else text)
 
 
-def _read(context: str | None, allow_loopback: bool) -> ClusterContext:
-    return extract_context(kubeconfig_paths(), context, allow_loopback=allow_loopback)
+def _read(context: str | None) -> ClusterContext:
+    return extract_context(kubeconfig_paths(), context)
 
 
 async def ask_to_send(ctx: Context, context: str | None, name: str | None) -> Elicit[BaseModel] | NotAsked:
     if not can_ask(ctx):
         return NotAsked(NO_FORMS)
-    allow_loopback = app_state(ctx).session.is_loopback()
     try:
-        found = await anyio.to_thread.run_sync(_read, context, allow_loopback)
+        found = await anyio.to_thread.run_sync(_read, context)
     except KubeconfigRefused as error:
         return NotAsked(str(error))
     message = (
@@ -108,13 +107,12 @@ async def connect_kubernetes_cluster(
 ) -> ClusterConnection:
     """Send the person's current Kubernetes context to skyportalai, after they confirm a form. The person's kubeconfig and their confirmation never come from you; pass context only to pick another context than the current one."""
     state = app_state(ctx)
-    allow_loopback = state.session.is_loopback()
 
     async def read(
         which: str | None = context, pinned_server: str | None = None
     ) -> ClusterContext | ClusterConnection:
         try:
-            found = await anyio.to_thread.run_sync(_read, which, allow_loopback)
+            found = await anyio.to_thread.run_sync(_read, which)
         except EntryMissing as error:
             status = "not_sent" if pinned_server else "refused"
             return ClusterConnection(status=status, message=CHANGED if pinned_server else str(error))
