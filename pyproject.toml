@@ -1,6 +1,6 @@
 [project]
 name = "skyportalai"
-version = "0.4.1"
+version = "0.5.0"
 description = "Official Python SDK and command-line client for the Skyportal API"
 authors = [{ name = "Skyportal", email = "tech@skyportal.ai" }]
 readme = "README.md"
@@ -29,7 +29,7 @@ dependencies = [
     "pyyaml>=6.0,<7.0",
 ]
 
-# The CLI's packages are still in the base for one release (#3657). The next release
+# The CLI's packages are still in the base for now (#3657). A later release
 # drops them, so `pip install skyportalai` becomes the SDK alone and the CLI needs
 # `skyportalai[cli]`; installing `[cli]` today keeps working after that.
 [project.optional-dependencies]

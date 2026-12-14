@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.5.0
 
 ### Added
 
@@ -25,7 +25,16 @@ All notable changes to this project are documented here. This project follows
   --always` send it as `"decision": "always_approved"`. The CLI prints what was
   added, and exits with the server's error when it refuses.
 
+### Deprecated
+
+- **The CLI's packages stay in a plain `pip install skyportalai` for now.**
+  Dropping them (skyportal-website#3657) moves to a later release, so a CLI
+  installed without `[cli]` keeps working in this one. Installing
+  `skyportalai[cli]` now keeps the CLI working after that change.
+
 ## 0.4.1
+
+This version was never published to PyPI. Its changes ship in 0.5.0.
 
 ### Changed
 
@@ -49,7 +58,7 @@ All notable changes to this project are documented here. This project follows
 
 ### Deprecated
 
-- **Install the CLI with `pip install "skyportalai[cli]"`.** The next release
+- **Install the CLI with `pip install "skyportalai[cli]"`.** A later release
   removes the CLI's packages (`typer`, `rich`, `click`, `prompt-toolkit`,
   `pydantic`, `pyyaml`) from a plain `pip install skyportalai`, so the base
   package is the SDK alone and `skyportalai[agent]` is the agent alone. The new
