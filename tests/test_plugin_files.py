@@ -60,9 +60,9 @@ def test_ask_is_never_preapproved():
         assert f"{PREFIX}ask" not in allowed, path
 
 
-def test_question_skills_drop_bash():
-    for name in ("ask", "servers", "whoami", "status"):
-        assert frontmatter(PLUGIN / "skills" / name / "SKILL.md")["disallowed-tools"] == "Bash, PowerShell"
+def test_no_skill_takes_tools_away():
+    for path in SKILLS:
+        assert "disallowed-tools" not in frontmatter(path), path
 
 
 def test_setup_links_the_apps_agent_page():
