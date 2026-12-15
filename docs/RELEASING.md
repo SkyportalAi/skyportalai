@@ -55,10 +55,9 @@ the project is created on the first successful upload.
    # then edit skyportalai/_version.py to match
    ```
 
-   Bump the `version` in `plugin/.claude-plugin/plugin.json` and the pin in
-   `plugin/.mcp.json` (`skyportalai[mcp]==<new-version>`) too.
-   `tests/test_plugin_files.py` checks that the two match and that neither falls
-   behind the package.
+   Bump the `version` in `plugin/.claude-plugin/plugin.json` too. The plugin
+   installs the package of its own version, so `tests/test_plugin_files.py`
+   checks that the two match.
 
 2. Verify locally:
 
@@ -99,6 +98,11 @@ the project is created on the first successful upload.
    > current `main`.
 
 ## Notes
+
+- On a machine without a uv that works, the Claude Code plugin downloads a fixed
+  version of it. To move to a newer one, change the version in both scripts in
+  `plugin/scripts/` and their six checksums, which are in the `sha256.sum` file
+  of [uv's release](https://github.com/astral-sh/uv/releases).
 
 - The observability agent container and Helm chart have independent
   [GitHub Actions release workflows](../deploy/agent/RELEASING.md). They do not

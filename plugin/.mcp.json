@@ -1,8 +1,7 @@
 {
   "mcpServers": {
     "skyportalai": {
-      "command": "uvx",
-      "args": ["--from", "skyportalai[mcp]==0.5.0", "skyportalai-mcp"],
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/skyportalai-mcp",
       "env": {"SKYPORTALAI_API_KEY": "${user_config.api_key}", "SKYPORTALAI_BASE_URL": "${user_config.base_url}"}
     }
   }

@@ -15,25 +15,18 @@ from skyportalai._version import __version__
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugin"
 PLUGIN_JSON = PLUGIN / ".claude-plugin" / "plugin.json"
-MCP_JSON = PLUGIN / ".mcp.json"
 GUARD = PLUGIN / "hooks" / "guard.sh"
 SKILLS = sorted((PLUGIN / "skills").glob("*/SKILL.md"))
 PREFIX = "mcp__plugin_skyportalai_skyportalai__"
-
-
-def as_tuple(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("."))
 
 
 def frontmatter(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8").split("---")[1])
 
 
-def test_plugin_and_server_pin_the_same_version():
-    version = json.loads(PLUGIN_JSON.read_text())["version"]
-    args = json.loads(MCP_JSON.read_text())["mcpServers"]["skyportalai"]["args"]
-    assert args[1] == f"skyportalai[mcp]=={version}"
-    assert as_tuple(version) >= as_tuple(__version__)
+def test_the_plugin_has_the_packages_version():
+    """The plugin installs the package of its own version, so one that only the plugin has would not exist."""
+    assert json.loads(PLUGIN_JSON.read_text())["version"] == __version__
 
 
 def test_the_key_setting_is_sensitive():

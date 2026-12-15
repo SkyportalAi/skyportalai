@@ -138,11 +138,12 @@ class Machine:
                 (self.bin / tool).symlink_to(found)
         self.log = tmp_path / "uv.log"
         self.releases = Releases(pack(uv))
-        self.scripts = self._install_plugin()
+        self.plugin = self.home / "plugin"
+        self._install_plugin()
 
-    def _install_plugin(self) -> Path:
+    def _install_plugin(self) -> None:
         """Copy the plugin as version 9.8.7, with its downloads pointed at this machine."""
-        root = self.home / "plugin"
+        root = self.plugin
         (root / ".claude-plugin").mkdir(parents=True)
         manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         text = json.dumps(manifest | {"version": "9.8.7"}, indent=2)
@@ -155,7 +156,6 @@ class Machine:
             script = re.sub(r"\b[0-9a-f]{64}\b", checksum, script.replace(UV_RELEASES, self.releases.url))
             script = script.replace("/usr/local/bin", "/none").replace("/opt/homebrew/bin", "/none")
             path.write_bytes(script.encode())
-        return root / "scripts"
 
     def add_uv(self, folder: Path, name: str = UV) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
@@ -171,14 +171,17 @@ class Machine:
 
     def run(self, command: list, **env: str) -> subprocess.CompletedProcess:
         """Run `command` from the project's folder with "ping" where the MCP messages go, as Claude Code does."""
+        # What every Windows has: without PATHEXT, PowerShell opens a .cmd in a window of its own.
+        windows = {name: os.environ[name] for name in ("SystemRoot", "ComSpec", "PATHEXT")} if WINDOWS else {}
+        path = [str(self.bin), *([os.path.join(windows["SystemRoot"], "System32")] if WINDOWS else [])]
         env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "Local"),
-               "SystemRoot": os.environ.get("SystemRoot", ""), "PATH": str(self.bin),
-               "CLAUDE_PLUGIN_DATA": str(self.data), "FAKE_UV_LOG": str(self.log)} | env
+               "PATH": os.pathsep.join(path), "CLAUDE_PLUGIN_DATA": str(self.data), "FAKE_UV_LOG": str(self.log),
+               **windows} | env
         return subprocess.run(command, cwd=self.project, input="ping", env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
 
     def start(self, *args: str, **env: str) -> subprocess.CompletedProcess:
-        return self.run([self.scripts / STARTER, *args], **env)
+        return self.run([self.plugin / "scripts" / STARTER, *args], **env)
 
     @property
     def private_uv(self) -> Path:
@@ -331,12 +334,35 @@ def test_programs_planted_in_the_project_never_run(machine):
     assert [run["uv"] for run in machine.runs] == [str(machine.private_uv)]
 
 
-@WINDOWS_ONLY
-def test_git_bash_hands_over_to_the_windows_script(machine):
-    bash = Path(os.environ["ProgramFiles"], "Git", "bin", "bash.exe")
-    if not bash.exists():
-        pytest.skip("needs Git Bash")
-    command = f'"{(machine.scripts / "skyportalai-mcp").as_posix()}" --prepare "{machine.data.as_posix()}"'
-    out = machine.run([bash, "-c", command], CLAUDE_PLUGIN_DATA="")
+def test_the_plugins_server_is_this_script(machine):
+    server = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["skyportalai"]
+    command = server["command"].replace("${CLAUDE_PLUGIN_ROOT}", machine.plugin.as_posix())
+    out = machine.run([shutil.which(command), *server.get("args", [])])
+    assert (out.returncode, out.stdout) == (0, "ping")
+    assert [run["args"] for run in machine.runs] == [SERVER]
+
+
+@pytest.mark.parametrize("shell", ["bash", "powershell"])
+def test_the_setup_skills_command_finishes_the_installation(machine, shell):
+    text = (PLUGIN / "skills" / "setup" / "SKILL.md").read_text(encoding="utf-8")
+    commands = dict(zip(["bash", "powershell"], re.findall("`([^`]+ --prepare [^`]+)`", text), strict=True))
+    if not WINDOWS:
+        if shell == "powershell":
+            pytest.skip("macOS and Linux have Bash")
+        start = ["/bin/sh", "-c"]
+    elif shell == "powershell":
+        start = [shutil.which("powershell"), "-NoProfile", "-NonInteractive", "-Command"]
+    else:
+        start = [Path(os.environ["ProgramFiles"], "Git", "bin", "bash.exe"), "-c"]
+        if not start[0].exists():
+            pytest.skip("needs Git Bash")
+    command = commands[shell].replace("${CLAUDE_PLUGIN_ROOT}", machine.plugin.as_posix())
+    out = machine.run([*start, command.replace("${CLAUDE_PLUGIN_DATA}", machine.data.as_posix())], CLAUDE_PLUGIN_DATA="")
     assert (out.returncode, out.stdout) == (0, "ready\n")
     assert [run["uv"] for run in machine.runs] == [str(machine.private_uv)]
+
+
+def test_the_windows_script_has_windows_line_endings():
+    """cmd.exe can miss a label in a file without them."""
+    lines = (PLUGIN / "scripts" / "skyportalai-mcp.cmd").read_bytes().splitlines(keepends=True)
+    assert all(line.endswith(b"\r\n") for line in lines)

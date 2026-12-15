@@ -3,6 +3,21 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- **The Claude Code plugin needs nothing installed beforehand.** It started its
+  server with `uvx`, so people had to install uv first. Now it uses the uv that
+  is on the machine, and where there is none that works it downloads one for
+  itself into the plugin's data folder, which goes away with the plugin.
+
+### Fixed
+
+- **The plugin's server starts on machines whose Python is older than 3.11.** uv
+  picked that Python and the installation failed. Now it looks for one the
+  package supports, and downloads it if there is none.
+
 ## 0.5.0
 
 ### Added
