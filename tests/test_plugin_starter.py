@@ -10,12 +10,17 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import anyio
 import pytest
+from mcp.client import Client
+from mcp.client.stdio import StdioServerParameters
+from mcp_helpers import list_tools, make_server
 
 WINDOWS = os.name == "nt"
 POSIX_ONLY = pytest.mark.skipif(WINDOWS, reason="tests the sh script")
@@ -26,7 +31,9 @@ STARTER = "skyportalai-mcp.cmd" if WINDOWS else "skyportalai-mcp"
 UV = "uv.exe" if WINDOWS else "uv"
 UV_RELEASES = "https://github.com/astral-sh/uv/releases/download"
 MANUAL = "https://docs.astral.sh/uv/getting-started/installation/"
-TOOLS = ("uname", "sed", "mkdir", "mktemp", "curl", "sha256sum", "shasum", "cut", "tar", "gzip", "mv", "rm")
+# What the script uses, and what the launcher uv writes for the server does.
+TOOLS = ("uname", "sed", "mkdir", "mktemp", "curl", "sha256sum", "shasum", "cut", "tar", "gzip", "mv", "rm",
+         "dirname", "realpath")
 BUILDS = ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
 SERVER = ["tool", "run", "--python", ">=3.11,<3.15", "--from", "skyportalai[mcp]==9.8.7", "skyportalai-mcp"]
 
@@ -125,7 +132,8 @@ class Releases:
 class Machine:
     """A person's computer with the plugin installed, in a home folder whose name has a space and an accent."""
 
-    def __init__(self, tmp_path: Path, uv: bytes):
+    def __init__(self, tmp_path: Path, uv: bytes | None = None, version: str = "9.8.7"):
+        """Without a stand-in `uv`, the plugin downloads the real one."""
         self.uv = uv
         self.home = tmp_path / "João Silva"
         self.data = self.home / "data"
@@ -137,23 +145,25 @@ class Machine:
             if found := shutil.which(tool):
                 (self.bin / tool).symlink_to(found)
         self.log = tmp_path / "uv.log"
-        self.releases = Releases(pack(uv))
+        self.releases = Releases(pack(uv)) if uv else None
         self.plugin = self.home / "plugin"
-        self._install_plugin()
+        self._install_plugin(version)
 
-    def _install_plugin(self) -> None:
-        """Copy the plugin as version 9.8.7, with its downloads pointed at this machine."""
+    def _install_plugin(self, version: str) -> None:
+        """Copy the plugin as `version`, blind to the uv of Homebrew and of /usr/local, and with a stand-in uv,
+        downloading it from this machine."""
         root = self.plugin
         (root / ".claude-plugin").mkdir(parents=True)
         manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        text = json.dumps(manifest | {"version": "9.8.7"}, indent=2)
+        text = json.dumps(manifest | {"version": version}, indent=2)
         (root / ".claude-plugin" / "plugin.json").write_text(text, encoding="utf-8")
         shutil.copytree(PLUGIN / "scripts", root / "scripts")
-        checksum = hashlib.sha256(self.releases.archive).hexdigest()
         for path in (root / "scripts").iterdir():
             script = path.read_bytes().decode()
             assert script.count(UV_RELEASES) == 1
-            script = re.sub(r"\b[0-9a-f]{64}\b", checksum, script.replace(UV_RELEASES, self.releases.url))
+            if self.releases:
+                checksum = hashlib.sha256(self.releases.archive).hexdigest()
+                script = re.sub(r"\b[0-9a-f]{64}\b", checksum, script.replace(UV_RELEASES, self.releases.url))
             script = script.replace("/usr/local/bin", "/none").replace("/opt/homebrew/bin", "/none")
             path.write_bytes(script.encode())
 
@@ -169,15 +179,18 @@ class Machine:
         (self.bin / "uname").write_text(f'#!/bin/sh\necho "{answer}"\n', encoding="utf-8")
         (self.bin / "uname").chmod(0o755)
 
-    def run(self, command: list, **env: str) -> subprocess.CompletedProcess:
-        """Run `command` from the project's folder with "ping" where the MCP messages go, as Claude Code does."""
+    def env(self, **extra: str) -> dict[str, str]:
+        """The variables a program started on this machine sees."""
         # What every Windows has: without PATHEXT, PowerShell opens a .cmd in a window of its own.
         windows = {name: os.environ[name] for name in ("SystemRoot", "ComSpec", "PATHEXT")} if WINDOWS else {}
         path = [str(self.bin), *([os.path.join(windows["SystemRoot"], "System32")] if WINDOWS else [])]
-        env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "Local"),
-               "PATH": os.pathsep.join(path), "CLAUDE_PLUGIN_DATA": str(self.data), "FAKE_UV_LOG": str(self.log),
-               **windows} | env
-        return subprocess.run(command, cwd=self.project, input="ping", env=env, capture_output=True,
+        return {"HOME": str(self.home), "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "Local"),
+                "PATH": os.pathsep.join(path), "CLAUDE_PLUGIN_DATA": str(self.data), "FAKE_UV_LOG": str(self.log),
+                **windows} | extra
+
+    def run(self, command: list, **env: str) -> subprocess.CompletedProcess:
+        """Run `command` from the project's folder with "ping" where the MCP messages go, as Claude Code does."""
+        return subprocess.run(command, cwd=self.project, input="ping", env=self.env(**env), capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
 
     def start(self, *args: str, **env: str) -> subprocess.CompletedProcess:
@@ -366,3 +379,23 @@ def test_the_windows_script_has_windows_line_endings():
     """cmd.exe can miss a label in a file without them."""
     lines = (PLUGIN / "scripts" / "skyportalai-mcp.cmd").read_bytes().splitlines(keepends=True)
     assert all(line.endswith(b"\r\n") for line in lines)
+
+
+WHEELS = os.environ.get("PLUGIN_STARTER_WHEELS")
+
+
+@pytest.mark.skipif(not WHEELS, reason="downloads uv, Python and packages: set PLUGIN_STARTER_WHEELS to a built wheel")
+@pytest.mark.anyio
+async def test_a_clean_machine_gets_a_server_that_answers(tmp_path):
+    # CI builds the wheel with a local version, which PyPI never has, so uv cannot take PyPI's in its place.
+    wheels = Path(WHEELS).resolve()
+    wheel, = wheels.glob("skyportalai-*.whl")
+    machine = Machine(tmp_path, version=wheel.name.split("-")[1])
+    env = machine.env(UV_FIND_LINKS=str(wheels), SKYPORTALAI_CREDENTIALS_PATH=str(tmp_path / "credentials.json"))
+    server = StdioServerParameters(command=str(machine.plugin / "scripts" / STARTER), cwd=machine.project, env=env)
+    started = time.monotonic()
+    with anyio.fail_after(300):
+        async with Client(server, raise_exceptions=True) as client:
+            tools = (await client.list_tools()).tools
+    print(f"\nThe server answered {time.monotonic() - started:.1f} s after the first start.")
+    assert [tool.model_dump() for tool in tools] == [tool.model_dump() for tool in await list_tools(make_server())]
