@@ -5,7 +5,8 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/skyportalai.svg)](https://pypi.org/project/skyportalai/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/SkyportalAi/skyportalai/blob/main/LICENSE)
 
-The command-line client, Python SDK and in-cluster agent for skyportalai.
+The command-line client, Python SDK, Claude Code plugin and in-cluster agent for
+skyportalai.
 
 skyportalai's agent, SARA, works on your GPU servers and Kubernetes clusters. It
 reads their state, answers your questions and runs the commands you approve.
@@ -24,8 +25,8 @@ You can ask things like:
 1. Connect hosts over SSH, and Kubernetes clusters with a kubeconfig or the
    in-cluster agent in this package.
 2. skyportalai collects their metrics on a schedule.
-3. Ask SARA a question in the web app, in this terminal or from the SDK. It
-   reads those metrics and runs commands to find the answer.
+3. Ask SARA a question in the web app, in this terminal, from Claude Code or from
+   the SDK. It reads those metrics and runs commands to find the answer.
 4. A command that changes something waits for your approval unless you allowed
    it ahead of time, and some commands are refused whatever you choose.
 
@@ -89,6 +90,73 @@ Useful commands:
 /resume         Continue the previous investigation
 /help           Show every command
 ```
+
+## Use with Claude Code
+
+The plugin in this repository lets you ask SARA from a Claude Code session. You
+need:
+
+- Claude Code 2.1.288 or newer.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), which runs the
+  plugin's MCP server on your machine. Install it before the plugin.
+- A skyportalai account. You can create one during the setup, and the free plan
+  covers 3 hosts.
+
+Run these in Claude Code:
+
+```text
+/plugin marketplace add SkyportalAi/skyportalai
+/plugin install skyportalai@skyportalai
+/skyportalai:setup
+```
+
+If `/skyportalai:setup` isn't there after the install, run `/reload-plugins`
+first. The setup signs you in through your browser and lists the servers you can
+use. If you have none, it offers to connect your current Kubernetes context or
+points you to the web app to connect a server over SSH.
+
+If you installed uv after the plugin, open a new terminal and start Claude Code
+there. Then run `/mcp`, select the skyportalai server and choose **Reconnect**.
+Without that, Claude Code can wait up to 15 minutes before it tries the server
+again.
+
+Then ask a question:
+
+```text
+/skyportalai:ask Which GPU is idle, and which process holds its memory?
+```
+
+You can also ask in your own words. When the question is about a server or
+cluster connected to skyportalai, the plugin tells Claude to ask SARA instead of
+running `ssh` or `kubectl` with your keys, so your team's rules and audit trail
+apply. `/skyportalai:servers` lists your servers, `/skyportalai:status` shows
+where a chat stands, and `/skyportalai:whoami` shows your account and roles.
+
+Approvals stay with you. When SARA needs one, Claude Code opens a form with what
+SARA wants to run, and you approve or reject it there. The plugin has no tool
+that lets Claude decide for you. If you close the form, the approval stays
+pending and you can answer it later or in the web app. Your account's approval
+setting applies here too: with `autoapprove`, commands go ahead without the form.
+
+SARA gets the text of each question, not your conversation or your files. Claude
+often writes that text, so Claude Code shows it to you and asks before sending
+it, unless you've allowed the plugin's `ask` tool. Each question counts toward
+your plan's prompts, as in the web app.
+
+A Kubernetes context is sent only after you confirm it in a form, and its
+credentials never pass through Claude. Contexts that sign in with an `exec`
+plugin, such as the ones `aws eks update-kubeconfig` writes, can't be sent this
+way. Connect those clusters in the web app.
+
+To update the plugin, run this in your terminal. New sessions start with the new
+version, and `/reload-plugins` loads it in a session that is already open:
+
+```bash
+claude plugin update skyportalai@skyportalai
+```
+
+To get new versions without running it, turn on auto-update for the skyportalai
+marketplace in `/plugin`, on the **Marketplaces** tab.
 
 ## Python SDK
 

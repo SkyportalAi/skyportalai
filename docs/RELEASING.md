@@ -98,6 +98,27 @@ the project is created on the first successful upload.
    > release therefore re-runs that old release's workflow. Always tag from
    > current `main`.
 
+6. Point the Claude Code marketplace at the release. `/plugin install` gets the
+   plugin from the release named in `.claude-plugin/marketplace.json`, not from
+   `main`, so a new plugin reaches people only after this step. Wait until the
+   version is on PyPI, because the plugin's `.mcp.json` pins it. Then set `ref` to
+   the new tag and `sha` to its commit, and merge that to `main`:
+
+   ```bash
+   git fetch --tags
+   git rev-parse "vX.Y.Z^{commit}"
+   ```
+
+   Claude Code installs `sha`, so changing only `ref` updates nobody.
+   `tests/test_marketplace_file.py` checks that the two match.
+
+   To try it before merging, add the marketplace from your branch:
+
+   ```bash
+   claude plugin marketplace add "SkyportalAi/skyportalai#<branch>"
+   claude plugin install skyportalai@skyportalai
+   ```
+
 ## Notes
 
 - The observability agent container and Helm chart have independent
