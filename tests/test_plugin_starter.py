@@ -335,6 +335,10 @@ def test_a_system_without_a_uv_build_gets_the_manual_way(machine):
 @pytest.mark.parametrize("processor, build", [
     ("AMD64", "x86_64-pc-windows-msvc"), ("ARM64", "aarch64-pc-windows-msvc")])
 def test_each_windows_processor_gets_its_own_uv(machine, processor, build):
+    seen = machine.run([os.environ["ComSpec"], "/d", "/c", "echo", "%PROCESSOR_ARCHITECTURE%"],
+                       PROCESSOR_ARCHITECTURE=processor).stdout.strip()
+    if seen != processor:
+        pytest.skip(f"this Windows tells cmd.exe the processor is {seen}, whatever it is handed")
     assert machine.start(PROCESSOR_ARCHITECTURE=processor).stdout == "ping"
     path, = machine.releases.requests
     assert path.endswith(f"/uv-{build}.zip")
