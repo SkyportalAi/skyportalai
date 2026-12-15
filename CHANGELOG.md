@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **Install the Claude Code plugin by name.** This repository is now a Claude Code
+  plugin marketplace: run `/plugin marketplace add SkyportalAi/skyportalai`, then
+  `/plugin install skyportalai@skyportalai`. People get the plugin from a release,
+  starting with 0.5.0, not from `main`. The README's "Use with Claude Code" section
+  covers the setup, approvals and what is sent to skyportalai.
+
 ## 0.5.0
 
 ### Added

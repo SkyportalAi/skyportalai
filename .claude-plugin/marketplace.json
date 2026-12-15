@@ -1,0 +1,23 @@
+{
+  "name": "skyportalai",
+  "description": "The skyportalai plugin for Claude Code: ask SARA about your GPU servers and Kubernetes clusters.",
+  "owner": {"name": "Skyportal", "url": "https://skyportal.ai"},
+  "plugins": [
+    {
+      "name": "skyportalai",
+      "description": "Ask SARA, the skyportalai agent, from Claude Code. SARA works on your GPU servers and Kubernetes clusters: it reads their state, answers your questions and runs the commands you approve.",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/SkyportalAi/skyportalai.git",
+        "path": "plugin",
+        "ref": "v0.5.0",
+        "sha": "98ae312756a921fe8b400947e2c47574b6480172"
+      },
+      "author": {"name": "Skyportal", "url": "https://skyportal.ai"},
+      "homepage": "https://skyportal.ai",
+      "repository": "https://github.com/SkyportalAi/skyportalai",
+      "license": "MIT",
+      "keywords": ["gpu", "kubernetes", "infrastructure", "mcp"]
+    }
+  ]
+}
