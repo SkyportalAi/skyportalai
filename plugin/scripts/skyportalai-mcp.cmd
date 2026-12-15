@@ -37,8 +37,10 @@ set "UV_TOOL_DIR=%data%\tools"
 set "UV_PYTHON_PREFERENCE=only-managed"
 
 :start
+rem --no-build installs wheels only, so no compiler is needed: for a package without a wheel for this machine, uv
+rem takes an older version that has one.
 rem The upper limit keeps a new Python out until the packages the server uses support it.
-set server=tool run --python ">=3.11,<3.15" --from "skyportalai[mcp]==%version%" skyportalai-mcp
+set server=tool run --no-build --python ">=3.11,<3.15" --from "skyportalai[mcp]==%version%" skyportalai-mcp
 if "%mode%"=="--prepare" goto prepare
 "%uv%" %server%
 exit /b %errorlevel%

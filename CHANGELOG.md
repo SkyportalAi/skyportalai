@@ -17,6 +17,10 @@ All notable changes to this project are documented here. This project follows
 - **The plugin's server starts on machines whose Python is older than 3.11.** uv
   picked that Python and the installation failed. Now it looks for one the
   package supports, and downloads it if there is none.
+- **The plugin's server starts on Intel Macs.** cryptography, which the server
+  needs, has had no wheel for them since version 49, and uv tried to build it,
+  which needs Rust. The plugin now installs only wheels, so uv picks the newest
+  version that has one for the machine.
 
 ## 0.5.0
 

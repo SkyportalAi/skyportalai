@@ -87,8 +87,10 @@ if ! find_uv; then
   export UV_PYTHON_PREFERENCE=only-managed
 fi
 
+# --no-build installs wheels only, so no compiler is needed: for a package without a wheel for this machine, uv takes
+# an older version that has one. cryptography has had no wheel for Intel Macs since 49.0, and building it needs Rust.
 # The upper limit keeps a new Python out until the packages the server uses support it.
-set -- "$uv" tool run --python '>=3.11,<3.15' --from "skyportalai[mcp]==$version" skyportalai-mcp
+set -- "$uv" tool run --no-build --python '>=3.11,<3.15' --from "skyportalai[mcp]==$version" skyportalai-mcp
 if [ "$mode" = --prepare ]; then
   "$@" </dev/null && echo ready
 else

@@ -35,7 +35,8 @@ MANUAL = "https://docs.astral.sh/uv/getting-started/installation/"
 TOOLS = ("uname", "sed", "mkdir", "mktemp", "curl", "sha256sum", "shasum", "cut", "tar", "gzip", "mv", "rm",
          "dirname", "realpath")
 BUILDS = ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
-SERVER = ["tool", "run", "--python", ">=3.11,<3.15", "--from", "skyportalai[mcp]==9.8.7", "skyportalai-mcp"]
+SERVER = ["tool", "run", "--no-build", "--python", ">=3.11,<3.15", "--from", "skyportalai[mcp]==9.8.7",
+          "skyportalai-mcp"]
 
 # Knows our command unless a file called "old" sits beside it, notes how it was called, and stands in for the server
 # by sending its input back.
