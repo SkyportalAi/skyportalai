@@ -3,28 +3,40 @@
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
+WINDOWS = os.name == "nt"
+POSIX_ONLY = pytest.mark.skipif(WINDOWS, reason="tests the sh script")
+WINDOWS_ONLY = pytest.mark.skipif(not WINDOWS, reason="tests the .cmd script")
+
 PLUGIN = Path(__file__).resolve().parent.parent / "plugin"
+STARTER = "skyportalai-mcp.cmd" if WINDOWS else "skyportalai-mcp"
+UV = "uv.exe" if WINDOWS else "uv"
 UV_RELEASES = "https://github.com/astral-sh/uv/releases/download"
 MANUAL = "https://docs.astral.sh/uv/getting-started/installation/"
-UNIX_TOOLS = ("uname sed mkdir mktemp curl sha256sum shasum cut tar gzip mv rm").split()
+TOOLS = ("uname", "sed", "mkdir", "mktemp", "curl", "sha256sum", "shasum", "cut", "tar", "gzip", "mv", "rm")
 BUILDS = ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
+SERVER = ["tool", "run", "--python", ">=3.11,<3.15", "--from", "skyportalai[mcp]==9.8.7", "skyportalai-mcp"]
 
-# Accepts our command like a real uv, notes how it was called, and stands in for the server by sending its input back.
+# Knows our command unless a file called "old" sits beside it, notes how it was called, and stands in for the server
+# by sending its input back.
 FAKE_UV = """
 import json, os, sys
 uv, *args = sys.argv[1:]
+if os.path.exists(os.path.join(os.path.dirname(uv), "old")):
+    sys.exit(2)
 if "--help" in args:
     sys.exit(0)
 with open(os.environ["FAKE_UV_LOG"], "a", encoding="utf-8") as log:
@@ -33,6 +45,50 @@ with open(os.environ["FAKE_UV_LOG"], "a", encoding="utf-8") as log:
 sys.stdout.write(sys.stdin.read())
 sys.exit(int(os.environ.get("FAKE_UV_EXIT", "0")))
 """
+
+# Windows only starts an .exe by that name, so there FAKE_UV runs inside one.
+FAKE_UV_EXE = """
+using System.Diagnostics;
+class Uv {
+    static int Main(string[] args) {
+        string line = "-I \\"" + @"SCRIPT" + "\\" \\"" + Process.GetCurrentProcess().MainModule.FileName + "\\"";
+        foreach (string arg in args) line += " \\"" + arg + "\\"";
+        Process python = Process.Start(new ProcessStartInfo(@"PYTHON", line) { UseShellExecute = false });
+        python.WaitForExit();
+        return python.ExitCode;
+    }
+}
+"""
+
+
+@pytest.fixture(scope="session")
+def fake_uv(tmp_path_factory) -> bytes:
+    folder = tmp_path_factory.mktemp("uv")
+    script = folder / "fake_uv.py"
+    script.write_text(FAKE_UV, encoding="utf-8")
+    if not WINDOWS:
+        return f'#!/bin/sh\nexec "{sys.executable}" -I "{script}" "$0" "$@"\n'.encode()
+    source = FAKE_UV_EXE.replace("SCRIPT", str(script)).replace("PYTHON", sys.executable)
+    (folder / "uv.cs").write_text(source, encoding="utf-8")
+    compiler = Path(os.environ["SystemRoot"], "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
+    subprocess.run([compiler, "/nologo", "uv.cs"], cwd=folder, check=True)
+    return (folder / "uv.exe").read_bytes()
+
+
+def pack(uv: bytes) -> bytes:
+    """The archive uv's releases have for this system, good for every processor."""
+    packed = io.BytesIO()
+    if WINDOWS:
+        with zipfile.ZipFile(packed, "w") as archive:
+            for name in ("uv.exe", "uvw.exe", "uvx.exe"):
+                archive.writestr(name, uv)
+        return packed.getvalue()
+    with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+        for build in BUILDS:
+            entry = tarfile.TarInfo(f"uv-{build}/uv")
+            entry.mode, entry.size = 0o755, len(uv)
+            archive.addfile(entry, io.BytesIO(uv))
+    return packed.getvalue()
 
 
 class Releases:
@@ -69,85 +125,79 @@ class Releases:
 class Machine:
     """A person's computer with the plugin installed, in a home folder whose name has a space and an accent."""
 
-    def __init__(self, tmp_path: Path):
+    def __init__(self, tmp_path: Path, uv: bytes):
+        self.uv = uv
         self.home = tmp_path / "João Silva"
         self.data = self.home / "data"
+        self.project = tmp_path / "project"
+        self.project.mkdir()
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
-        self.log = tmp_path / "uv.log"
-        self.fake_uv = tmp_path / "fake_uv.py"
-        self.fake_uv.write_text(FAKE_UV, encoding="utf-8")
-        for tool in UNIX_TOOLS:
+        for tool in () if WINDOWS else TOOLS:
             if found := shutil.which(tool):
                 (self.bin / tool).symlink_to(found)
-        self.releases = Releases(self._archive())
-        self.starter = self._install_plugin()
-
-    def _archive(self) -> bytes:
-        packed = io.BytesIO()
-        with tarfile.open(fileobj=packed, mode="w:gz") as tar:
-            for build in BUILDS:
-                entry = tarfile.TarInfo(f"uv-{build}/uv")
-                entry.mode, entry.size = 0o755, len(self._uv())
-                tar.addfile(entry, io.BytesIO(self._uv()))
-        return packed.getvalue()
+        self.log = tmp_path / "uv.log"
+        self.releases = Releases(pack(uv))
+        self.scripts = self._install_plugin()
 
     def _install_plugin(self) -> Path:
         """Copy the plugin as version 9.8.7, with its downloads pointed at this machine."""
         root = self.home / "plugin"
         (root / ".claude-plugin").mkdir(parents=True)
-        (root / "scripts").mkdir()
         manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         text = json.dumps(manifest | {"version": "9.8.7"}, indent=2)
         (root / ".claude-plugin" / "plugin.json").write_text(text, encoding="utf-8")
-        script = (PLUGIN / "scripts" / "skyportalai-mcp").read_bytes().decode()
-        assert script.count(UV_RELEASES) == 1
-        script = script.replace(UV_RELEASES, self.releases.url)
-        script = re.sub(r"\b[0-9a-f]{64}\b", hashlib.sha256(self.releases.archive).hexdigest(), script)
-        script = script.replace("/usr/local/bin", "/none").replace("/opt/homebrew/bin", "/none")
-        starter = root / "scripts" / "skyportalai-mcp"
-        starter.write_bytes(script.encode())
-        starter.chmod(0o755)
-        return starter
+        shutil.copytree(PLUGIN / "scripts", root / "scripts")
+        checksum = hashlib.sha256(self.releases.archive).hexdigest()
+        for path in (root / "scripts").iterdir():
+            script = path.read_bytes().decode()
+            assert script.count(UV_RELEASES) == 1
+            script = re.sub(r"\b[0-9a-f]{64}\b", checksum, script.replace(UV_RELEASES, self.releases.url))
+            script = script.replace("/usr/local/bin", "/none").replace("/opt/homebrew/bin", "/none")
+            path.write_bytes(script.encode())
+        return root / "scripts"
 
-    def _uv(self) -> bytes:
-        return f'#!/bin/sh\nexec "{sys.executable}" -I "{self.fake_uv}" "$0" "$@"\n'.encode()
-
-    def add_tool(self, folder: Path, name: str, script: bytes) -> Path:
+    def add_uv(self, folder: Path, name: str = UV) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
-        tool = folder / name
-        tool.unlink(missing_ok=True)
-        tool.write_bytes(script)
-        tool.chmod(0o755)
-        return tool
+        uv = folder / name
+        uv.write_bytes(self.uv)
+        uv.chmod(0o755)
+        return uv
 
-    def add_uv(self, folder: Path) -> Path:
-        return self.add_tool(folder, "uv", self._uv())
+    def replace_uname(self, answer: str) -> None:
+        (self.bin / "uname").unlink()
+        (self.bin / "uname").write_text(f'#!/bin/sh\necho "{answer}"\n', encoding="utf-8")
+        (self.bin / "uname").chmod(0o755)
 
-    def add_old_uv(self, folder: Path) -> Path:
-        return self.add_tool(folder, "uv", b"#!/bin/sh\nexit 2\n")
+    def run(self, command: list, **env: str) -> subprocess.CompletedProcess:
+        """Run `command` from the project's folder with "ping" where the MCP messages go, as Claude Code does."""
+        env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "Local"),
+               "SystemRoot": os.environ.get("SystemRoot", ""), "PATH": str(self.bin),
+               "CLAUDE_PLUGIN_DATA": str(self.data), "FAKE_UV_LOG": str(self.log)} | env
+        return subprocess.run(command, cwd=self.project, input="ping", env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
 
     def start(self, *args: str, **env: str) -> subprocess.CompletedProcess:
-        """Run the starter as Claude Code does, with "ping" where the MCP messages go."""
-        env = {"HOME": str(self.home), "PATH": str(self.bin), "CLAUDE_PLUGIN_DATA": str(self.data),
-               "FAKE_UV_LOG": str(self.log)} | env
-        return subprocess.run([str(self.starter), *args], input="ping", env=env, capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
+        return self.run([self.scripts / STARTER, *args], **env)
+
+    @property
+    def private_uv(self) -> Path:
+        uv, = self.data.glob(f"uv-*/{UV}")
+        return uv
 
     @property
     def runs(self) -> list[dict]:
         """How uv was asked to start the server, one entry per time."""
-        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
 
 
 @pytest.fixture
-def machine(tmp_path):
-    made = Machine(tmp_path)
+def machine(tmp_path, fake_uv):
+    made = Machine(tmp_path, fake_uv)
     yield made
     made.releases.server.shutdown()
-
-
-SERVER = ["tool", "run", "--python", ">=3.11,<3.15", "--from", "skyportalai[mcp]==9.8.7", "skyportalai-mcp"]
 
 
 def test_uses_the_machines_uv(machine):
@@ -170,18 +220,17 @@ def test_downloads_its_own_uv_once(machine):
     starts = [machine.start(), machine.start()]
     assert [(out.returncode, out.stdout) for out in starts] == [(0, "ping")] * 2
     assert len(machine.releases.requests) == 1
-    uv, = machine.data.glob("uv-*/uv")
     env = {"UV_CACHE_DIR": str(machine.data / "cache"), "UV_PYTHON_INSTALL_DIR": str(machine.data / "python"),
            "UV_TOOL_DIR": str(machine.data / "tools"), "UV_PYTHON_PREFERENCE": "only-managed"}
-    assert machine.runs == [{"uv": str(uv), "args": SERVER, "env": env}] * 2
-    assert list(machine.data.iterdir()) == [uv.parent]
+    assert machine.runs == [{"uv": str(machine.private_uv), "args": SERVER, "env": env}] * 2
+    assert list(machine.data.iterdir()) == [machine.private_uv.parent]
 
 
 def test_ignores_a_uv_that_cannot_run_the_server(machine):
-    machine.add_old_uv(machine.bin)
+    machine.add_uv(machine.bin)
+    (machine.bin / "old").touch()
     assert machine.start().stdout == "ping"
-    uv, = machine.data.glob("uv-*/uv")
-    assert [run["uv"] for run in machine.runs] == [str(uv)]
+    assert [run["uv"] for run in machine.runs] == [str(machine.private_uv)]
 
 
 @pytest.mark.parametrize("trouble, reason", [
@@ -205,22 +254,21 @@ def test_two_sessions_can_start_at_once(machine):
         starts = list(pool.map(lambda _: machine.start(), range(2)))
     assert [(out.returncode, out.stdout) for out in starts] == [(0, "ping")] * 2
     assert len(machine.releases.requests) == 2
-    assert [path.name.split("-")[0] for path in machine.data.iterdir()] == ["uv"]
+    assert list(machine.data.iterdir()) == [machine.private_uv.parent]
 
 
 def test_clears_what_earlier_starts_left(machine):
-    for left in ("fetch.abc123", "uv-0.0.1"):
-        machine.add_tool(machine.data / left, "uv", b"")
+    machine.add_uv(machine.data / "fetch.abc123")
+    machine.add_uv(machine.data / "uv-0.0.1")
     assert machine.start().stdout == "ping"
-    uv, = machine.data.glob("uv-*/uv")
-    assert list(machine.data.iterdir()) == [uv.parent]
+    assert list(machine.data.iterdir()) == [machine.private_uv.parent]
 
 
 def test_prepare_prints_ready(machine):
-    out = machine.start("--prepare", str(machine.home / "elsewhere"), CLAUDE_PLUGIN_DATA="")
+    folder = machine.data.as_posix()
+    out = machine.start("--prepare", folder, CLAUDE_PLUGIN_DATA="")
     assert (out.returncode, out.stdout) == (0, "ready\n")
-    assert [run["args"] for run in machine.runs] == [SERVER]
-    assert list((machine.home / "elsewhere").glob("uv-*/uv"))
+    assert [(run["uv"], run["args"]) for run in machine.runs] == [(str(machine.private_uv), SERVER)]
 
 
 def test_prepare_fails_with_the_server(machine):
@@ -229,6 +277,14 @@ def test_prepare_fails_with_the_server(machine):
     assert (out.returncode, out.stdout) == (3, "")
 
 
+def test_says_when_there_is_nowhere_to_put_uv(machine):
+    out = machine.start(CLAUDE_PLUGIN_DATA="")
+    assert out.returncode != 0
+    assert "cannot write to" in out.stderr
+    assert machine.releases.requests == []
+
+
+@POSIX_ONLY
 def test_downloads_with_wget_when_there_is_no_curl(machine):
     if shutil.which("wget") is None:
         pytest.skip("needs wget")
@@ -237,20 +293,50 @@ def test_downloads_with_wget_when_there_is_no_curl(machine):
     assert machine.start().stdout == "ping"
 
 
+@POSIX_ONLY
 @pytest.mark.parametrize("system, build", [
     ("Darwin arm64", "aarch64-apple-darwin"), ("Darwin x86_64", "x86_64-apple-darwin"),
     ("Linux x86_64", "x86_64-unknown-linux-musl"), ("Linux aarch64", "aarch64-unknown-linux-musl")])
 def test_each_system_gets_its_own_uv(machine, system, build):
-    machine.add_tool(machine.bin, "uname", f'#!/bin/sh\n[ "$1" = -sm ] && echo "{system}"\n'.encode())
+    machine.replace_uname(system)
     assert machine.start().stdout == "ping"
     path, = machine.releases.requests
     assert path.endswith(f"/uv-{build}.tar.gz")
 
 
+@POSIX_ONLY
 def test_a_system_without_a_uv_build_gets_the_manual_way(machine):
-    machine.add_tool(machine.bin, "uname", b"#!/bin/sh\necho FreeBSD amd64\n")
+    machine.replace_uname("FreeBSD amd64")
     out = machine.start()
     assert out.returncode != 0
     assert "FreeBSD amd64" in out.stderr
     assert MANUAL in out.stderr
     assert machine.releases.requests == []
+
+
+@WINDOWS_ONLY
+@pytest.mark.parametrize("processor, build", [
+    ("AMD64", "x86_64-pc-windows-msvc"), ("ARM64", "aarch64-pc-windows-msvc")])
+def test_each_windows_processor_gets_its_own_uv(machine, processor, build):
+    assert machine.start(PROCESSOR_ARCHITECTURE=processor).stdout == "ping"
+    path, = machine.releases.requests
+    assert path.endswith(f"/uv-{build}.zip")
+
+
+@WINDOWS_ONLY
+def test_programs_planted_in_the_project_never_run(machine):
+    for name in ("uv.exe", "curl.exe", "certutil.exe", "findstr.exe", "tar.exe"):
+        machine.add_uv(machine.project, name)
+    assert machine.start().stdout == "ping"
+    assert [run["uv"] for run in machine.runs] == [str(machine.private_uv)]
+
+
+@WINDOWS_ONLY
+def test_git_bash_hands_over_to_the_windows_script(machine):
+    bash = Path(os.environ["ProgramFiles"], "Git", "bin", "bash.exe")
+    if not bash.exists():
+        pytest.skip("needs Git Bash")
+    command = f'"{(machine.scripts / "skyportalai-mcp").as_posix()}" --prepare "{machine.data.as_posix()}"'
+    out = machine.run([bash, "-c", command], CLAUDE_PLUGIN_DATA="")
+    assert (out.returncode, out.stdout) == (0, "ready\n")
+    assert [run["uv"] for run in machine.runs] == [str(machine.private_uv)]

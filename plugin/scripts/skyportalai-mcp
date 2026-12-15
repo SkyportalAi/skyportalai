@@ -4,6 +4,16 @@
 # stdout carries the MCP messages, so this script only speaks on stderr. skyportalai-mcp.cmd is the Windows version.
 set -u
 
+mode=${1-}
+data=${2:-${CLAUDE_PLUGIN_DATA-}}
+case $(uname -s) in
+  MINGW* | MSYS* | CYGWIN*)
+    # Git Bash runs the setup skill's command on Windows. cmd.exe loses the quotes when both paths need them, so the
+    # folder goes in a variable.
+    export CLAUDE_PLUGIN_DATA="$data"
+    exec "$0.cmd" ${mode:+"$mode"} ;;
+esac
+
 uv_version=0.13.15
 uv_releases=https://github.com/astral-sh/uv/releases/download
 
@@ -67,8 +77,6 @@ fetch_uv() {
   done
 }
 
-mode=${1-}
-data=${2:-${CLAUDE_PLUGIN_DATA-}}
 version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${0%/*}/../.claude-plugin/plugin.json")
 
 if ! find_uv; then
