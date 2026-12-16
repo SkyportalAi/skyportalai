@@ -1,0 +1,100 @@
+#!/bin/sh
+# Starts the skyportalai MCP server with uv. A machine without a uv that works gets one just for this plugin.
+# `--prepare [data folder]` downloads what the server needs, prints "ready" and leaves.
+# stdout carries the MCP messages, so this script only speaks on stderr. skyportalai-mcp.cmd is the Windows version.
+set -u
+
+mode=${1-}
+data=${2:-${CLAUDE_PLUGIN_DATA-}}
+case $(uname -s) in
+  MINGW* | MSYS* | CYGWIN*)
+    # Git Bash runs the setup skill's command on Windows. cmd.exe loses the quotes when both paths need them, so the
+    # folder goes in a variable.
+    export CLAUDE_PLUGIN_DATA="$data"
+    exec "$0.cmd" ${mode:+"$mode"} ;;
+esac
+
+uv_version=0.13.15
+uv_releases=https://github.com/astral-sh/uv/releases/download
+
+say() {
+  echo "skyportalai: $1" >&2
+}
+
+give_up() {
+  say "$1"
+  say "To install uv yourself: https://docs.astral.sh/uv/getting-started/installation/"
+  exit 1
+}
+
+find_uv() {
+  for uv in "$(command -v uv)" "${HOME-}/.local/bin/uv" "${HOME-}/.cargo/bin/uv" \
+    /opt/homebrew/bin/uv /usr/local/bin/uv; do
+    # Reading the help proves that it runs and knows these options: old versions and broken shims don't. Only the probe
+    # has --python-preference: it came with uv 0.2.22, the first version that downloads the right Python.
+    "$uv" tool run --no-build --python-preference managed --python 3 --from x --help >/dev/null 2>&1 && return
+  done
+}
+
+download() {
+  if command -v curl >/dev/null 2>&1; then
+    # Claude Code stops waiting after 30 s, so a connection that stalls has to fail sooner.
+    curl -fsSL --connect-timeout 8 --speed-limit 10000 --speed-time 5 --retry 1 -o "$2" "$1"
+  else
+    wget -q -T 8 -t 2 -O "$2" "$1"
+  fi
+}
+
+checksum() {
+  { sha256sum "$1" || shasum -a 256 "$1"; } 2>/dev/null | cut -d ' ' -f 1
+}
+
+fetch_uv() {
+  case $(uname -sm) in
+    'Darwin arm64')
+      build=aarch64-apple-darwin sha256=fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21 ;;
+    'Darwin x86_64')
+      build=x86_64-apple-darwin sha256=75e3ab5a3697d6dcc63c1a164d22e1737b7f3d14f81ee0a139eae6727f95def5 ;;
+    'Linux x86_64')
+      build=x86_64-unknown-linux-musl sha256=9312d81a64fc84137f4dadcd7159dbe5d646abb5d1d409a7f3c5a3ba2f6eed3b ;;
+    'Linux aarch64')
+      build=aarch64-unknown-linux-musl sha256=eab6756903bfbaf27015064efa62cf673666824af90cae099f5ba309005fd133 ;;
+    *) give_up "there is no uv to download for $(uname -sm)" ;;
+  esac
+  say "downloading uv $uv_version"
+  mkdir -p "$data" && new=$(mktemp -d "$data/fetch.XXXXXX") || give_up "cannot write to $data"
+  problem='could not download uv'
+  if download "$uv_releases/$uv_version/uv-$build.tar.gz" "$new/uv.tar.gz"; then
+    problem='the uv download does not match its checksum'
+    if [ "$(checksum "$new/uv.tar.gz")" = "$sha256" ]; then
+      problem='could not unpack uv'
+      tar -xzf "$new/uv.tar.gz" -C "$new" && mkdir -p "${uv%/*}" && mv -f "$new/uv-$build/uv" "$uv"
+    fi
+  fi
+  rm -rf "$new"
+  # Looking for the file, not at how the download went: another session may have put it there meanwhile.
+  [ -x "$uv" ] || give_up "$problem"
+  for left in "$data"/fetch.* "$data"/uv-*; do
+    [ "$left" = "${uv%/*}" ] || rm -rf "$left"
+  done
+}
+
+version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${0%/*}/../.claude-plugin/plugin.json")
+
+if ! find_uv; then
+  uv=$data/uv-$uv_version/uv
+  [ -x "$uv" ] || fetch_uv
+  # Everything stays in the plugin's folder, which Claude Code deletes with the plugin.
+  export UV_CACHE_DIR="$data/cache" UV_PYTHON_INSTALL_DIR="$data/python" UV_TOOL_DIR="$data/tools"
+  export UV_PYTHON_PREFERENCE=only-managed
+fi
+
+# --no-build installs wheels only, so no compiler is needed: for a package without a wheel for this machine, uv takes
+# an older version that has one. cryptography has had no wheel for Intel Macs since 49.0, and building it needs Rust.
+# The upper limit keeps a new Python out until the packages the server uses support it.
+set -- "$uv" tool run --no-build --python '>=3.11,<3.15' --from "skyportalai[mcp]==$version" skyportalai-mcp
+if [ "$mode" = --prepare ]; then
+  "$@" </dev/null && echo ready
+else
+  exec "$@"
+fi

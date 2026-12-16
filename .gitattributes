@@ -6,3 +6,7 @@
 *.yml text eol=lf
 *.yaml text eol=lf
 *.md text eol=lf
+
+# Scripts without an extension, or that only cmd.exe reads.
+plugin/scripts/skyportalai-mcp text eol=lf
+*.cmd text eol=crlf
