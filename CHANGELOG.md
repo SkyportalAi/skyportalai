@@ -11,6 +11,10 @@ All notable changes to this project are documented here. This project follows
   server with `uvx`, so people had to install uv first. Now it uses the uv that
   is on the machine, and where there is none that works it downloads one for
   itself into the plugin's data folder, which goes away with the plugin.
+- **Claude Code shows you each question before it goes to SARA.** The MCP
+  server's `ask` tool now needs your confirmation on every call, in any
+  permission mode, with no "don't ask again". Where nobody can confirm, as in
+  `claude -p`, the question isn't sent.
 
 ### Fixed
 

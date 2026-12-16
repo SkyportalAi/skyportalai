@@ -1,7 +1,7 @@
 """The ask tool of the MCP server."""
 
 import pytest
-from mcp_helpers import BASE, call, make_server, message, save_credential, serve_messages, structured
+from mcp_helpers import BASE, call, list_tools, make_server, message, save_credential, serve_messages, structured
 
 pytestmark = pytest.mark.anyio
 
@@ -11,6 +11,13 @@ CHAT = f"{CHATS}/5"
 
 def sent_messages(requests_mock):
     return [r for r in requests_mock.request_history if r.method == "POST" and r.url.endswith("/message/")]
+
+
+async def test_claude_code_confirms_ask_and_no_other_tool():
+    """The mark Claude Code reads from tools/list to ask the person before every call, whatever the permission mode."""
+    tools = await list_tools(make_server())
+    marked = {tool.name for tool in tools if (tool.meta or {}).get("anthropic/requiresUserInteraction") is True}
+    assert marked == {"ask"}
 
 
 async def test_ask_starts_a_scoped_chat(skyportal_home, protocol, requests_mock):
