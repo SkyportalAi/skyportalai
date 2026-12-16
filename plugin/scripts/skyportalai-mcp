@@ -28,9 +28,11 @@ give_up() {
 }
 
 find_uv() {
-  for uv in "$(command -v uv)" "${HOME-}/.local/bin/uv" "${HOME-}/.cargo/bin/uv" /opt/homebrew/bin/uv /usr/local/bin/uv; do
-    # Reading the help proves that it runs and knows these options: old versions and broken shims don't.
-    "$uv" tool run --python 3 --from x --help >/dev/null 2>&1 && return
+  for uv in "$(command -v uv)" "${HOME-}/.local/bin/uv" "${HOME-}/.cargo/bin/uv" \
+    /opt/homebrew/bin/uv /usr/local/bin/uv; do
+    # Reading the help proves that it runs and knows these options: old versions and broken shims don't. Only the probe
+    # has --python-preference: it came with uv 0.2.22, the first version that downloads the right Python.
+    "$uv" tool run --no-build --python-preference managed --python 3 --from x --help >/dev/null 2>&1 && return
   done
 }
 

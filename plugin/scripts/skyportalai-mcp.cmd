@@ -1,7 +1,7 @@
 @echo off
 rem Starts the skyportalai MCP server with uv. A machine without a uv that works gets one just for this plugin.
 rem "--prepare [data folder]" downloads what the server needs, prints "ready" and leaves.
-rem stdout carries the MCP messages, so this script only speaks on stderr. skyportalai-mcp is the macOS and Linux version.
+rem stdout carries the MCP messages, so this script only speaks on stderr. macOS and Linux use skyportalai-mcp.
 setlocal EnableExtensions DisableDelayedExpansion
 rem cmd.exe looks for programs in the current folder first, and that folder is whatever project is open.
 set "NoDefaultCurrentDirectoryInExePath=1"
@@ -15,17 +15,21 @@ set "mode=%~1"
 set "data=%~2"
 if not defined data set "data=%CLAUDE_PLUGIN_DATA%"
 if defined data set "data=%data:/=\%"
-for /f "usebackq tokens=1,2 delims=:, " %%A in ("%~dp0..\.claude-plugin\plugin.json") do if "%%~A"=="version" set "version=%%~B"
+for /f "usebackq tokens=1,2 delims=:, " %%A in ("%~dp0..\.claude-plugin\plugin.json") do (
+  if "%%~A"=="version" set "version=%%~B"
+)
 
 set "uv="
 for %%I in (uv.exe) do set "found=%%~$PATH:I"
-rem Reading the help proves that it runs and knows these options: old versions and broken shims don't.
+rem Reading the help proves that it runs and knows these options: old versions and broken shims don't. Only the probe
+rem has --python-preference: it came with uv 0.2.22, the first version that downloads the right Python.
+set "probe=tool run --no-build --python-preference managed --python 3 --from x --help"
 for %%P in (
   "%found%"
   "%USERPROFILE%\.local\bin\uv.exe"
   "%USERPROFILE%\.cargo\bin\uv.exe"
   "%LOCALAPPDATA%\Microsoft\WinGet\Links\uv.exe"
-) do if not defined uv if exist %%P %%P tool run --python 3 --from x --help >nul 2>&1 && set "uv=%%~P"
+) do if not defined uv if exist %%P %%P %probe% >nul 2>&1 && set "uv=%%~P"
 if defined uv goto start
 
 set "uv=%data%\uv-%release%\uv.exe"
@@ -59,14 +63,17 @@ if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "sha256=3992b7145b046670430ef0b779
 >&2 echo skyportalai: downloading uv %release%
 set "problem=cannot write to the plugin's data folder"
 if not defined data goto give_up
-rem Two sessions that start in the same second get the same random number, hence the second number.
+rem Two sessions that start in the same second get the same random number, hence the second number. The data folder is
+rem made first: when mkdir has to make both, it also succeeds for a folder that another session has just made.
+mkdir "%data%" 2>nul
 set "slot=%data%\fetch.%RANDOM%"
 set "new="
 for /l %%N in (1,1,9) do if not defined new mkdir "%slot%.%%N" 2>nul && set "new=%slot%.%%N"
 if not defined new goto give_up
 set "problem=could not download uv"
 rem Claude Code stops waiting after 30 s, so a connection that stalls has to fail sooner.
-"%system%\curl.exe" -fsSL --connect-timeout 8 --speed-limit 10000 --speed-time 5 --retry 1 -o "%new%\uv.zip" "%releases%/%release%/uv-%build%.zip" || goto fetched
+"%system%\curl.exe" -fsSL --connect-timeout 8 --speed-limit 10000 --speed-time 5 --retry 1 ^
+  -o "%new%\uv.zip" "%releases%/%release%/uv-%build%.zip" || goto fetched
 set "problem=the uv download does not match its checksum"
 "%system%\certutil.exe" -hashfile "%new%\uv.zip" SHA256 | "%system%\findstr.exe" /i /x "%sha256%" >nul || goto fetched
 set "problem=could not unpack uv"

@@ -1,4 +1,4 @@
-"""The script the Claude Code plugin starts its server with, on a stand-in machine that has no uv unless a test adds one."""
+"""The script that starts the Claude Code plugin's server, on a stand-in machine with no uv unless a test adds one."""
 
 import hashlib
 import io
@@ -13,6 +13,7 @@ import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -38,12 +39,13 @@ BUILDS = ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-m
 SERVER = ["tool", "run", "--no-build", "--python", ">=3.11,<3.15", "--from", "skyportalai[mcp]==9.8.7",
           "skyportalai-mcp"]
 
-# Knows our command unless a file called "old" sits beside it, notes how it was called, and stands in for the server
+# Knows every word but the one in a file called "old" beside it, notes how it was called, and stands in for the server
 # by sending its input back.
 FAKE_UV = """
 import json, os, sys
 uv, *args = sys.argv[1:]
-if os.path.exists(os.path.join(os.path.dirname(uv), "old")):
+old = os.path.join(os.path.dirname(uv), "old")
+if os.path.exists(old) and open(old).read() in args:
     sys.exit(2)
 if "--help" in args:
     sys.exit(0)
@@ -112,15 +114,26 @@ class Releases:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 releases.requests.append(self.path)
-                if releases.meeting:
-                    releases.meeting.wait(timeout=20)
+                turn = releases.meeting.wait(timeout=20) if releases.meeting else None
                 if releases.trouble == "missing":
                     return self.send_error(404)
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(releases.archive)))
                 self.end_headers()
-                body = {"changed": releases.archive[::-1], "cut": releases.archive[:100]}
-                self.wfile.write(body.get(releases.trouble, releases.archive))
+                start = releases.archive[:100]
+                body = {"changed": releases.archive[::-1], "cut": start, "stalled": start}
+                body = body.get(releases.trouble, releases.archive)
+                if releases.meeting:
+                    # One download begins when the other is about to end: if they shared a file, both would be ruined.
+                    time.sleep(turn / 2)
+                    split = 1 if turn else -1
+                    self.wfile.write(body[:split])
+                    body = body[split:]
+                    time.sleep(1)
+                self.wfile.write(body)
+                if releases.trouble == "stalled":
+                    with suppress(ConnectionError):
+                        self.connection.recv(1)  # waits for the script to give up
 
             def log_message(self, *args):
                 pass
@@ -185,9 +198,9 @@ class Machine:
         # What every Windows has: without PATHEXT, PowerShell opens a .cmd in a window of its own.
         windows = {name: os.environ[name] for name in ("SystemRoot", "ComSpec", "PATHEXT")} if WINDOWS else {}
         path = [str(self.bin), *([os.path.join(windows["SystemRoot"], "System32")] if WINDOWS else [])]
-        return {"HOME": str(self.home), "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "Local"),
-                "PATH": os.pathsep.join(path), "CLAUDE_PLUGIN_DATA": str(self.data), "FAKE_UV_LOG": str(self.log),
-                **windows} | extra
+        return {"HOME": str(self.home), "USERPROFILE": str(self.home), "APPDATA": str(self.home / "Roaming"),
+                "LOCALAPPDATA": str(self.home / "Local"), "PATH": os.pathsep.join(path),
+                "CLAUDE_PLUGIN_DATA": str(self.data), "FAKE_UV_LOG": str(self.log), **windows} | extra
 
     def run(self, command: list, **env: str) -> subprocess.CompletedProcess:
         """Run `command` from the project's folder with "ping" where the MCP messages go, as Claude Code does."""
@@ -243,16 +256,22 @@ def test_downloads_its_own_uv_once(machine):
     assert list(machine.data.iterdir()) == [machine.private_uv.parent]
 
 
-def test_ignores_a_uv_that_cannot_run_the_server(machine):
+# uv has --no-build since 0.2.12 and --python-preference since 0.2.22, the first one that downloads the right Python.
+@pytest.mark.parametrize("unknown", ["tool", "--no-build", "--python-preference"])
+def test_ignores_a_uv_too_old_to_run_the_server(machine, unknown):
     machine.add_uv(machine.bin)
-    (machine.bin / "old").touch()
+    (machine.bin / "old").write_text(unknown, encoding="utf-8")
     assert machine.start().stdout == "ping"
     assert [run["uv"] for run in machine.runs] == [str(machine.private_uv)]
 
 
 @pytest.mark.parametrize("trouble, reason", [
-    ("missing", "could not download uv"), ("cut", "could not download uv"), ("changed", "does not match its checksum")])
+    ("missing", "could not download uv"), ("cut", "could not download uv"), ("stalled", "could not download uv"),
+    ("changed", "does not match its checksum")])
 def test_a_bad_download_never_runs(machine, trouble, reason):
+    starter = machine.plugin / "scripts" / STARTER
+    # A stalled download then fails in 3 s.
+    starter.write_bytes(starter.read_bytes().replace(b"--speed-time 5", b"--speed-time 1"))
     machine.releases.trouble = trouble
     out = machine.start()
     assert out.returncode != 0
@@ -375,7 +394,8 @@ def test_the_setup_skills_command_finishes_the_installation(machine, shell):
         if not start[0].exists():
             pytest.skip("needs Git Bash")
     command = commands[shell].replace("${CLAUDE_PLUGIN_ROOT}", machine.plugin.as_posix())
-    out = machine.run([*start, command.replace("${CLAUDE_PLUGIN_DATA}", machine.data.as_posix())], CLAUDE_PLUGIN_DATA="")
+    command = command.replace("${CLAUDE_PLUGIN_DATA}", machine.data.as_posix())
+    out = machine.run([*start, command], CLAUDE_PLUGIN_DATA="")
     assert (out.returncode, out.stdout) == (0, "ready\n")
     assert [run["uv"] for run in machine.runs] == [str(machine.private_uv)]
 
@@ -390,13 +410,21 @@ WHEELS = os.environ.get("PLUGIN_STARTER_WHEELS")
 
 
 @pytest.mark.skipif(not WHEELS, reason="downloads uv, Python and packages: set PLUGIN_STARTER_WHEELS to a built wheel")
+@pytest.mark.parametrize("has_uv", [False, True], ids=["without uv", "with uv"])
 @pytest.mark.anyio
-async def test_a_clean_machine_gets_a_server_that_answers(tmp_path):
+async def test_a_clean_machine_gets_a_server_that_answers(tmp_path, has_uv):
     # CI builds the wheel with a local version, which PyPI never has, so uv cannot take PyPI's in its place.
     wheels = Path(WHEELS).resolve()
     wheel, = wheels.glob("skyportalai-*.whl")
     machine = Machine(tmp_path, version=wheel.name.split("-")[1])
     env = machine.env(UV_FIND_LINKS=str(wheels), SKYPORTALAI_CREDENTIALS_PATH=str(tmp_path / "credentials.json"))
+    if has_uv:
+        uv = shutil.which("uv")
+        assert uv, "this machine's uv stands in for the person's"
+        shutil.copy(uv, machine.bin)
+        if not WINDOWS:
+            # Brings the system's Python into view. Apple's is 3.9, too old for the server.
+            env["PATH"] += ":/usr/bin:/bin"
     server = StdioServerParameters(command=str(machine.plugin / "scripts" / STARTER), cwd=machine.project, env=env)
     started = time.monotonic()
     with anyio.fail_after(300):
@@ -404,3 +432,7 @@ async def test_a_clean_machine_gets_a_server_that_answers(tmp_path):
             tools = (await client.list_tools()).tools
     print(f"\nThe server answered {time.monotonic() - started:.1f} s after the first start.")
     assert [tool.model_dump() for tool in tools] == [tool.model_dump() for tool in await list_tools(make_server())]
+    if has_uv:
+        assert not machine.data.exists()
+    else:
+        assert {path.name for path in machine.home.iterdir()} == {"data", "plugin"}
