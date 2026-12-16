@@ -19,6 +19,8 @@ INSTRUCTIONS = (
     "skyportalai. SARA works on them under the team's rules. Approvals and answers to SARA's questions come from "
     "the person, in forms this server shows. Never decide them yourself."
 )
+# Claude Code asks the person before every call to a tool with this mark, in any permission mode.
+PERSON_CONFIRMS = {"anthropic/requiresUserInteraction": True}
 
 
 @dataclass
@@ -61,7 +63,7 @@ def build_server(
     server.add_tool(login)
     server.add_tool(whoami)
     server.add_tool(list_servers)
-    server.add_tool(ask)
+    server.add_tool(ask, meta=PERSON_CONFIRMS)
     server.add_tool(chat_status)
     server.add_tool(review_approval)
     server.add_tool(answer_question)
