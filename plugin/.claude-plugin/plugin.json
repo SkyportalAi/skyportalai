@@ -1,6 +1,6 @@
 {
   "name": "skyportalai",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Ask SARA, the skyportalai agent, from Claude Code. SARA works on your GPU servers and Kubernetes clusters: it reads their state, answers your questions and runs the commands you approve.",
   "author": {"name": "Skyportal", "url": "https://skyportal.ai"},
   "homepage": "https://skyportal.ai",
