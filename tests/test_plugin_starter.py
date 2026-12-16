@@ -116,7 +116,8 @@ class Releases:
                 releases.requests.append(self.path)
                 turn = releases.meeting.wait(timeout=20) if releases.meeting else None
                 if releases.trouble == "missing":
-                    return self.send_error(404)
+                    self.send_error(404)
+                    return
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(releases.archive)))
                 self.end_headers()
